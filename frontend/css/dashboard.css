@@ -12,7 +12,9 @@ html,body{overflow-x:hidden}
 .daily-tooltip-row b{font-weight:700;white-space:nowrap}
 .daily-tooltip-total{grid-template-columns:minmax(0,1fr) auto;margin-top:5px;padding-top:5px;border-top:1px solid #dce8e1}
 .dashboard-crop-icon{filter:drop-shadow(0 2px 3px #0008)}
-.coordinate-link{display:inline-flex;align-items:center;min-height:44px;padding:5px 0;color:#0c7459;font:700 14px Sarabun,Arial,sans-serif;text-decoration:underline;text-underline-offset:3px;cursor:pointer;overflow-wrap:anywhere}
+.parcel-popup dt:has(+ dd > .coordinate-link){align-self:center}
+.parcel-popup dd:has(> .coordinate-link){display:flex;align-items:center}
+.coordinate-link{display:inline-flex;align-items:center;padding:0;color:#0c7459;font:700 14px Sarabun,Arial,sans-serif;text-decoration:underline;text-underline-offset:3px;cursor:pointer;overflow-wrap:anywhere}
 .coordinate-link:focus-visible{outline:2px solid #14866d;outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .map-search{position:relative;z-index:0;margin:14px 0 12px;width:100%}
