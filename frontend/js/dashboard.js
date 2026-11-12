@@ -481,10 +481,14 @@
     if (state.dailyChart) state.dailyChart.destroy();
     state.dailyChart = new window.Chart(el("daily-chart"), {
       type: "bar",
-      data: { labels: data.daily.map((d) => d.date.slice(5)), datasets: [{ data: data.daily.map((d) => d.count), backgroundColor: "#4faf83", borderRadius: 3, maxBarThickness: 32 }] },
+      data: { labels: data.daily.map((d) => d.date.slice(5)), datasets: ["rice", "maize"].map((name, index) => ({
+        label: cropDisplay(name).label,
+        data: data.daily.map((day) => (day.crops || []).find((crop) => crop.name === name)?.count || 0),
+        backgroundColor: cropColor(name, index), borderRadius: 3, maxBarThickness: 24,
+      })) },
       options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        plugins: { legend: { display: false }, tooltip: { enabled: false, external: ({ tooltip }) => renderDailyTooltip(tooltip, data.daily) } },
-        scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } } } },
+        plugins: { legend: { display: true, position: "bottom", labels: { boxWidth: 12, boxHeight: 12 } }, tooltip: { enabled: false, external: ({ tooltip }) => renderDailyTooltip(tooltip, data.daily) } },
+        scales: { y: { beginAtZero: true, title: { display: true, text: "จำนวนแปลง (แปลง)" }, ticks: { precision: 0 } }, x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } } } },
     });
     for (const button of document.querySelectorAll("[data-days]")) button.setAttribute("aria-pressed", String(Number(button.dataset.days) === state.filters.days));
     setOptions(el("tambon-filter"), data.filters.tambons, state.filters.tambon, "ตำบลทั้งหมด", (x) => x.code, (x) => x.name);
