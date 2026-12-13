@@ -41,6 +41,14 @@
   let currentSavedParcel = null;
   let selectedSavedParcelId = null;
   let savedBoundaryEditState = null;
+  const startupLocationGuard = window.MapDrawingTools.createStartupGuard();
+  let drawingMeasureLayers = null;
+  let drawingMeasureFrame = null;
+  let drawingMapZooming = false;
+  let drawingSnapPoint = null;
+  let drawingCoordinateVisible = false;
+  let drawingCoordinateMarker = null;
+  let drawingCoordinateParcelId = null;
 
   const temporaryParcelLayers = new L.FeatureGroup();
   const temporaryParcels = new Map();
@@ -252,6 +260,8 @@
   }
 
   function setSelectedPoint(input, source, options = {}) {
+    startupLocationGuard.cancel();
+    if (!isParcelDrawingActive && drawingCoordinateMarker) clearDrawingCoordinate();
     const point = window.MapPointState.normalizePoint(input, undefined, { source });
     if (!point) {
       return null;
@@ -296,6 +306,29 @@
     removeLocationMarker();
     invalidateConfirmedPoint({ clearStatus: false });
     window.MapUi.setConfirmEnabled(false);
+    syncLocationActionState();
+  }
+
+  function dismissSelectedPoint(event) {
+    if (event?.originalEvent) L.DomEvent.stopPropagation(event.originalEvent);
+    if (isParcelInteractionLocked() || locationMarker?.dragging?.moved?.()) return;
+    startupLocationGuard.cancel();
+    selectedLocation = null;
+    selectedPointRevision += 1;
+    pointRequestController?.abort();
+    pointRequestController = null;
+    isPointAnalysisLoading = false;
+    currentPointResult = null;
+    confirmedPointKey = null;
+    closeResultPopup();
+    locationMarker?.unbindPopup?.();
+    removeAccuracyCircle();
+    removeLocationMarker();
+    invalidateConfirmedPoint();
+    if (!parcelDetailPanelOpen && !selectedSavedParcelId && !currentDetailParcelId) {
+      window.MapUi.closeCurrentResultPanel();
+    }
+    window.MapUi.clearPointSelectionDisplay();
     syncLocationActionState();
   }
 
@@ -462,6 +495,7 @@
     }
 
     const requestPoint = window.MapPointState.createConfirmedPoint(lastConfirmedPoint);
+    const requestPointRevision = selectedPointRevision;
     if (!requestPoint || !window.MapPointState.areSamePoints(requestPoint, selectedLocation)) {
       invalidateConfirmedPoint({ clearStatus: false });
       window.MapUi.showLineSummaryStatus(LINE_SUMMARY_MESSAGES.validation, "error");
@@ -486,7 +520,7 @@
         throw new Error("LINE summary request did not return SENT");
       }
 
-      if (!window.MapPointState.areSamePoints(lastConfirmedPoint, requestPoint)) {
+      if (selectedPointRevision !== requestPointRevision || !window.MapPointState.areSamePoints(lastConfirmedPoint, requestPoint)) {
         return;
       }
 
@@ -505,7 +539,7 @@
         }
       }, LINE_SUMMARY_CLOSE_DELAY_MS);
     } catch (error) {
-      if (window.MapPointState.areSamePoints(lastConfirmedPoint, requestPoint)) {
+      if (selectedPointRevision === requestPointRevision && window.MapPointState.areSamePoints(lastConfirmedPoint, requestPoint)) {
         hasLineSummarySent = false;
         window.MapUi.showLineSummaryStatus(getLineSummaryErrorMessage(error), "error");
       }
@@ -546,9 +580,8 @@
       return;
     }
 
-    window.MapParcelManagement.renderSaveAction(parcel, {
-      onSave: (onProgress) => saveTemporaryParcel(parcel.id, onProgress),
-    });
+    // Drafts are managed only by the details form, not a separate save launcher.
+    window.MapParcelManagement.renderSaveAction(null);
   }
 
   function clearSavedParcelHighlight(options = {}) {
@@ -1363,76 +1396,12 @@
     finishSavedBoundaryEdit(options);
   }
 
-  async function saveTemporaryParcel(parcelId, onProgress = () => {}) {
+  async function saveTemporaryParcel(parcelId, profileUserId, onProgress = () => {}) {
     const parcel = temporaryParcels.get(parcelId);
-    if (!parcel) {
-      throw new Error("ไม่พบแปลงชั่วคราว");
-    }
-
-    if (!parcel.savedParcelId) {
-      const snapshot = window.MapParcelState.captureSaveSnapshot(parcel);
-      if (!snapshot) throw new Error("กรุณาวิเคราะห์แปลงก่อนบันทึก");
-      renderTemporaryParcelSaveAction(parcel);
-      let savedParcel;
-      try {
-        const result = await window.MapApi.createParcel({
-          parcelName: parcel.name,
-          cropType: parcel.cropType,
-          riceVariety: parcel.riceVariety,
-          plantingDate: parcel.plantingDate,
-          note: parcel.note,
-          geometry: snapshot.geometry,
-        });
-        savedParcel = result.parcel;
-        parcel.name = savedParcel.parcelName;
-        if (!window.MapParcelState.markSaveSucceeded(parcel, snapshot, savedParcel)) {
-          throw new Error("ขอบเขตแปลงเปลี่ยนแล้ว กรุณาวิเคราะห์ใหม่ก่อนบันทึก");
-        }
-        parcel.savedParcelId = savedParcel.id;
-        parcel.savedParcelRecord = savedParcel;
-      } catch (error) {
-        window.MapParcelState.markSaveFailed(parcel, snapshot);
-        renderTemporaryParcelSaveAction(parcel);
-        throw error;
-      }
-    }
-
-    const pendingPhotos = (parcel.photos || []).filter((photo) => !photo.image);
-    onProgress("บันทึกข้อมูลแปลงสำเร็จ", { stage: "PARCEL_SAVED" });
-    window.console?.info?.("[ParcelUpload] PARCEL_SAVED");
-    let failed = 0;
-    let ambiguous = 0;
-    for (const [index, photo] of pendingPhotos.entries()) {
-      const count = index + 1;
-      try {
-        if (photo.uploadState === "ambiguous") {
-          onProgress(`กำลังตรวจสอบรูป ${count}/${pendingPhotos.length}...`);
-          try {
-            const detail = await window.MapApi.getMyParcel(parcel.savedParcelId);
-            const fileName = `${parcel.savedParcelRecord.parcelCode}_${photo.clientPhotoId}.webp`;
-            photo.image = detail.parcel?.images?.find((image) => image.id === fileName);
-          } catch { /* An unresolved write must never be replayed. */ }
-          if (photo.image) {
-            onProgress(`อัปโหลดรูป ${count}/${pendingPhotos.length} สำเร็จ`, { stage: "UPLOAD_SUCCESS" });
-            continue;
-          }
-        }
-        await window.MapParcelPhotoProcessing.uploadWithRetry(photo, parcel.savedParcelId,
-          count, pendingPhotos.length, onProgress);
-      } catch (error) {
-        failed += 1;
-        if (error.ambiguous) ambiguous += 1;
-        onProgress(error.ambiguous
-          ? `รูปที่ ${count} ไม่ทราบผลการอัปโหลด`
-          : `รูปที่ ${count} อัปโหลดไม่สำเร็จ`);
-      }
-    }
-
-    const savedParcel = parcel.savedParcelRecord;
-    if (window.MapParcelManagement.upsertCachedParcel) {
-      window.MapParcelManagement.upsertCachedParcel(savedParcel);
-    }
-    parcel.photos?.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+    if (!parcel) throw new Error("ไม่พบแปลงชั่วคราว");
+    const receipt = await window.MapParcelOutboxActions.enqueueDraft(parcel, {profileUserId, onProgress});
+    // The durable commit is the release boundary. Remote work uses only the stored snapshot.
+    parcel.photos?.forEach(photo => URL.revokeObjectURL(photo.previewUrl));
     parcel.photos = [];
     temporaryParcelLayers.removeLayer(parcel.layer);
     temporaryParcels.delete(parcel.id);
@@ -1440,24 +1409,29 @@
     if (currentDetailParcelId === parcel.id) window.MapUi.closeCurrentResultPanel();
     refreshTemporaryParcelList();
     renderTemporaryParcelSaveAction(null);
-    try {
-      if (!window.MapParcelManagement.refreshMyParcelsIfOpen()) {
-        if (window.MapParcelManagement.refreshSavedParcelsState) {
-          await window.MapParcelManagement.refreshSavedParcelsState();
-        } else {
-          await refreshOwnedParcelLayersFromApi();
-        }
+    const outcome = await receipt.completion;
+    if (outcome.kind === "local") return {
+      localOnly: true,
+      message: `เก็บข้อมูลแปลงและรูปภาพ ${receipt.photoCount} รูปไว้ในเครื่องแล้ว จะส่งต่ออัตโนมัติเมื่อเชื่อมต่อและยืนยันบัญชีได้`,
+      saveSummary: {localOnly:true,parcelSaved:false,parcelName:parcel.name,total:receipt.photoCount,succeeded:0},
+    };
+    const saveSummary = {...outcome.saveSummary};
+    if (saveSummary.parcelSaved && outcome.parcel?.id) {
+      try {
+        const detail = (await window.MapApi.getMyParcel(outcome.parcel.id)).parcel;
+        if (detail?.id !== outcome.parcel.id) throw new Error("Invalid parcel detail");
+        saveSummary.parcelName = detail.parcelName;
+        window.MapUserProfile.remember(detail);
+        window.MapParcelManagement.upsertCachedParcel(detail);
+      } catch {
+        window.MapUi.showLocationMessage("บันทึกแปลงแล้ว แต่โหลดรายละเอียดไม่สำเร็จ กรุณาเปิดรายการอีกครั้ง");
       }
-    } catch {
-      window.MapUi.showLocationMessage("บันทึกแปลงแล้ว แต่โหลดรายการแปลงไม่สำเร็จ กรุณาเปิดรายการอีกครั้ง");
     }
-    if (!failed) return savedParcel;
-    return {
-      parcel: savedParcel,
-      partialSuccess: true,
-      message: ambiguous
-        ? `บันทึกแปลงเรียบร้อยแล้ว แต่มีรูปภาพ ${failed} รูปที่อัปโหลดไม่สำเร็จหรือไม่ทราบผล กรุณาตรวจสอบรูปที่บันทึกแล้วก่อนเพิ่มรูปจากเมนูแก้ไขข้อมูลแปลง`
-        : `บันทึกแปลงเรียบร้อยแล้ว แต่มีรูปภาพ ${failed} รูปที่อัปโหลดไม่สำเร็จ สามารถเพิ่มรูปภาพภายหลังได้จากเมนูแก้ไขข้อมูลแปลง`,
+    return {parcel:outcome.parcel,saveSummary,
+      needsAttention: !saveSummary.parcelSaved,
+      partialSuccess: saveSummary.parcelSaved === true && outcome.kind !== "complete",
+      message: outcome.kind === "complete" ? "บันทึกข้อมูลแปลงและรูปภาพเรียบร้อยแล้ว"
+        : "เก็บข้อมูลไว้ในเครื่องแล้ว แต่ยังส่งไม่ครบ กรุณาตรวจสอบรายการรอส่ง",
     };
   }
 
@@ -1588,6 +1562,12 @@
   }
 
   function updateTemporaryParcelPopup(parcel, openPopup) {
+    if (drawingCoordinateParcelId === parcel.id && drawingCoordinateVisible) {
+      const representative = parcel.analysis?.representativePoint;
+      showDrawingCoordinate(representative
+        ? { lat: representative.latitude, lng: representative.longitude }
+        : window.MapDrawingTools.interiorPoint(getOuterLatLngRing(parcel.layer.getLatLngs())));
+    }
     parcel.layer.bindPopup(buildTemporaryParcelPopup(parcel));
     if (openPopup) {
       parcel.layer.openPopup();
@@ -1600,6 +1580,7 @@
   }
 
   function selectTemporaryParcel(parcelId) {
+    if (drawingCoordinateParcelId && drawingCoordinateParcelId !== parcelId) clearDrawingCoordinate();
     const parcel = temporaryParcels.get(parcelId);
     if (!parcel) {
       return;
@@ -1669,42 +1650,36 @@
     const parcel = temporaryParcels.get(parcelId);
     if (!parcel || currentDraftFormParcelId) return;
     currentDraftFormParcelId = parcelId;
+    if (!parcel.draftProfileUserId) {
+      const verified = window.MapUserProfile.getVerifiedSnapshot();
+      if (verified?.complete) parcel.draftProfileUserId = verified.userId;
+    }
     try {
       await window.MapUi.promptParcelName({
-      title: "รายละเอียดแปลง",
+      title: "เพิ่มข้อมูลแปลง",
       initialValue: parcel.name,
       initialDetails: parcel,
       confirmText: "บันทึกแปลง",
       allowPhotos: true,
-      onCancel: (details) => {
+      onCancel: async (details) => {
+        const confirmed = await window.MapUi.confirmAction({
+          title: parcel.savedParcelId ? "ปิดรายละเอียดแปลง?" : "ทิ้งร่างแปลง?",
+          destructive: !parcel.savedParcelId,
+          message: parcel.savedParcelId
+            ? "ข้อมูลแปลงถูกบันทึกแล้ว การปิดหน้านี้จะไม่ลบแปลงที่บันทึก แต่จะทิ้งรูปและข้อมูลที่ยังไม่บันทึก"
+            : "ทิ้งขอบเขต รายละเอียด และรูปภาพที่ยังไม่บันทึกใช่หรือไม่",
+          continueText: "กรอกต่อ",
+          confirmText: parcel.savedParcelId ? "ปิดรายละเอียด" : "ทิ้งร่าง",
+        });
+        if (!confirmed) return false;
         Object.assign(parcel, details);
-        updateTemporaryParcelPopup(parcel, false);
-        refreshTemporaryParcelList();
+        await deleteTemporaryParcel(parcelId, { confirmed: true, fromDetailsForm: true });
+        return true;
       },
       onSubmit: async (details, onProgress) => {
-        if (!isLiffModeEnabled() || !window.MapLiffMode.isReady()) {
-          throw new Error(getLiffUnavailableMessage());
-        }
         Object.assign(parcel, details);
         refreshTemporaryParcelList();
-        if (parcel.analysisStatus !== "success") {
-          onProgress("กำลังตรวจสอบขอบเขตแปลง...");
-          await analyzeTemporaryParcel(parcelId);
-        }
-        if (parcel.analysisStatus !== "success") {
-          throw new Error(parcel.analysisError || "ตรวจสอบขอบเขตแปลงไม่สำเร็จ กรุณาลองใหม่");
-        }
-        let result;
-        try {
-          result = await saveTemporaryParcel(parcelId, onProgress);
-        } catch {
-          throw new Error("ไม่สามารถบันทึกแปลงได้ กรุณาลองใหม่");
-        }
-        window.MapUi.showMapNotice(result?.message || "บันทึกแปลงเรียบร้อยแล้ว");
-        if (result?.partialSuccess) {
-          window.MapParcelManagement.openMyParcelsSheet({ focusParcelId: result.parcel.id, notice: result.message });
-        }
-        return result;
+        return saveTemporaryParcel(parcelId, parcel.draftProfileUserId, onProgress);
       },
     });
     } finally {
@@ -1724,7 +1699,9 @@
     });
     if (!details) return;
     Object.assign(parcel, { name: details.name, photos: details.photos, cropType: details.cropType,
-      riceVariety: details.riceVariety, plantingDate: details.plantingDate, note: details.note });
+      riceVariety: details.riceVariety, plantingDate: details.plantingDate, note: details.note,
+      waterSources: details.waterSources, waterSourceOther: details.waterSourceOther,
+      recorderRole: details.recorderRole, landownerFirstName: details.landownerFirstName, landownerLastName: details.landownerLastName });
     if (parcel.analysis) parcel.analysis.name = parcel.name;
     updateTemporaryParcelPopup(parcel, false);
     refreshTemporaryParcelList();
@@ -1813,6 +1790,9 @@
       riceVariety: details.riceVariety,
       plantingDate: details.plantingDate,
       note: details.note,
+      recorderRole: details.recorderRole, landownerFirstName: details.landownerFirstName, landownerLastName: details.landownerLastName,
+      waterSources: details.waterSources || [],
+      waterSourceOther: details.waterSourceOther || null,
       layer,
       geometry: layer.toGeoJSON().geometry,
       analysis: null,
@@ -1839,6 +1819,7 @@
     if (!parcel || isParcelInteractionLocked()) {
       return;
     }
+    if (drawingCoordinateParcelId === parcelId) clearDrawingCoordinate();
 
     window.MapUi.closeTemporaryParcelPanel();
     appMap.fitBounds(parcel.layer.getBounds(), {
@@ -1930,7 +1911,7 @@
     await analyzeTemporaryParcel(parcelId);
   }
 
-  async function deleteTemporaryParcel(parcelId) {
+  async function deleteTemporaryParcel(parcelId, options = {}) {
     const parcel = temporaryParcels.get(parcelId);
     if (!parcel || pendingTemporaryDeletes.has(parcelId)) {
       return;
@@ -1939,7 +1920,7 @@
     pendingTemporaryDeletes.add(parcelId);
     let shouldDelete;
     try {
-      shouldDelete = await window.MapUi.confirmAction({
+      shouldDelete = options.confirmed === true || await window.MapUi.confirmAction({
         title: "ลบร่างแปลง?",
         message: `ลบ ${parcel.name || "แปลงใหม่"} และข้อมูลที่ยังไม่บันทึกใช่หรือไม่`,
         continueText: "เก็บร่างไว้",
@@ -1951,7 +1932,7 @@
     if (!shouldDelete) {
       return;
     }
-    if (currentDraftFormParcelId === parcelId || !temporaryParcels.has(parcelId)) return;
+    if ((!options.fromDetailsForm && currentDraftFormParcelId === parcelId) || !temporaryParcels.has(parcelId)) return;
 
     if (parcel.requestController) {
       parcel.requestController.abort();
@@ -1969,6 +1950,7 @@
 
     temporaryParcelLayers.removeLayer(parcel.layer);
     temporaryParcels.delete(parcelId);
+    if (drawingCoordinateParcelId === parcelId) clearDrawingCoordinate();
 
     if (selectedTemporaryParcelId === parcelId) {
       selectedTemporaryParcelId = null;
@@ -1985,6 +1967,7 @@
     refreshTemporaryParcelList();
     refreshParcelStyles();
     syncLocationActionState();
+    renderTemporaryParcelSaveAction(null);
   }
 
   function applyLeafletDrawThaiText() {
@@ -2015,6 +1998,8 @@
 
   function resetParcelDrawingState() {
     isParcelDrawingActive = false;
+    drawingSnapPoint = null;
+    clearDrawingMeasures();
     mobileParcelDrawingVertexCount = 0;
     syncLocationActionState();
     window.MapUi.setParcelControlState({
@@ -2062,7 +2047,110 @@
       isDrawing: isParcelDrawingActive,
       drawingVertexCount: mobileParcelDrawingVertexCount,
       drawingAreaRai: getActiveParcelDrawAreaRai(),
+      drawingSnapped: Boolean(drawingSnapPoint),
+      drawingCoordinateVisible,
     });
+    refreshDrawingMeasures();
+  }
+
+  function getDrawingPoints() {
+    return (parcelDrawHandler?._markers || []).map((marker) => marker.getLatLng());
+  }
+
+  function clearDrawingMeasures() {
+    if (drawingMeasureFrame !== null) window.cancelAnimationFrame(drawingMeasureFrame);
+    drawingMeasureFrame = null;
+    drawingMeasureLayers?.clearLayers();
+  }
+
+  function clearDrawingCoordinate() {
+    if (drawingCoordinateMarker) appMap.removeLayer(drawingCoordinateMarker);
+    drawingCoordinateMarker = null;
+    drawingCoordinateParcelId = null;
+  }
+
+  function showDrawingCoordinate(point) {
+    if (!point || !drawingCoordinateVisible) return;
+    if (!drawingCoordinateMarker) {
+      drawingCoordinateMarker = L.marker(point, { interactive: false, keyboard: false,
+        icon: L.divIcon({ className: "parcel-coordinate-pin", html: '<span aria-hidden="true">●</span>',
+          iconSize: [20, 20], iconAnchor: [10, 10] }) }).addTo(appMap);
+      drawingCoordinateMarker.bindTooltip("", { permanent: true, direction: "top", offset: [0, -12],
+        className: "parcel-draw-coordinate" });
+    }
+    drawingCoordinateMarker.setLatLng(point);
+    drawingCoordinateMarker.setTooltipContent(window.MapFormatters.formatRepresentativePoint({
+      latitude: point.lat, longitude: point.lng,
+    }));
+  }
+
+  function toggleDrawingCoordinate() {
+    drawingCoordinateVisible = !drawingCoordinateVisible;
+    if (!drawingCoordinateVisible) clearDrawingCoordinate();
+    else showDrawingCoordinate(drawingSnapPoint || getDrawingTarget());
+    syncActiveParcelDrawingUi();
+  }
+
+  function addDrawingDistance(a, b, preview = false) {
+    const distance = appMap.distance(a, b);
+    const point = L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2);
+    if (!preview) L.marker(point, { interactive: false, keyboard: false,
+      icon: L.divIcon({ className: "parcel-draw-distance", html: `${distance.toLocaleString("th-TH", {
+        maximumFractionDigits: 2,
+      })} ม.`, iconSize: [86, 22], iconAnchor: [43, 11] }) }).addTo(drawingMeasureLayers);
+    if (preview) L.polyline([a, b], { interactive: false, color: "#ffffff", weight: 2,
+      dashArray: "5 6" }).addTo(drawingMeasureLayers);
+  }
+
+  function getDrawingTarget() {
+    const reticle = document.querySelector?.(".mobile-parcel-draw-reticle")?.getBoundingClientRect();
+    const container = appMap.getContainer?.().getBoundingClientRect();
+    if (reticle?.width && reticle.height && container) {
+      return appMap.containerPointToLatLng([
+        reticle.left + reticle.width / 2 - container.left,
+        reticle.top + reticle.height / 2 - container.top,
+      ]);
+    }
+    return appMap.getCenter();
+  }
+
+  function refreshDrawingMeasures() {
+    if (drawingMapZooming || !drawingMeasureLayers || !isParcelDrawingActive || !window.MapUi.isMobileLayout()) return;
+    drawingMeasureLayers.clearLayers();
+    const points = getDrawingPoints();
+    const center = drawingSnapPoint || getDrawingTarget();
+    for (let i = 1; i < points.length; i++) addDrawingDistance(points[i - 1], points[i]);
+    if (points.length >= 3 && !drawingSnapPoint) {
+      addDrawingDistance(points.at(-1), points[0]);
+      L.polyline([points.at(-1), points[0]], { interactive: false, color: "#0f766e",
+        weight: 2, dashArray: "3 6" }).addTo(drawingMeasureLayers);
+    }
+    if (points.length) addDrawingDistance(points.at(-1), center, true);
+    window.MapUi.setDrawingPreview?.({
+      distance: points.length ? appMap.distance(points.at(-1), center) : null,
+      snapped: Boolean(drawingSnapPoint),
+    });
+  }
+
+  function scheduleDrawingMeasures() {
+    if (drawingMapZooming || !isParcelDrawingActive || drawingMeasureFrame !== null) return;
+    drawingMeasureFrame = window.requestAnimationFrame(() => {
+      drawingMeasureFrame = null;
+      refreshDrawingMeasures();
+    });
+  }
+
+  function snapDrawingToFirst() {
+    if (drawingMapZooming || !isParcelDrawingActive || !window.MapUi.isMobileLayout()) return;
+    const target = getDrawingTarget();
+    drawingSnapPoint = window.MapDrawingTools.snapFirst(appMap, getDrawingPoints(), target);
+    if (drawingSnapPoint) {
+      const firstPixel = appMap.latLngToContainerPoint(drawingSnapPoint);
+      const targetPixel = appMap.latLngToContainerPoint(target);
+      const dx = firstPixel.x - targetPixel.x, dy = firstPixel.y - targetPixel.y;
+      if (Math.hypot(dx, dy) >= 1) appMap.panBy([dx, dy], { animate: false });
+    }
+    syncActiveParcelDrawingUi();
   }
 
   function suspendDirectMobileParcelPlacement() {
@@ -2097,7 +2185,7 @@
       return;
     }
 
-    const center = appMap.getCenter();
+    const center = getDrawingTarget();
     if (
       !center
       || !Number.isFinite(Number(center.lat))
@@ -2106,6 +2194,11 @@
       return;
     }
 
+    if (drawingSnapPoint) {
+      window.MapUi.showMapNotice(getActiveParcelDrawVertexCount() >= 4
+        ? "กดเสร็จสิ้นเพื่อปิดแปลง" : "จุดนี้มีอยู่แล้ว กรุณาเลื่อนไปเพิ่มจุดใหม่ให้ครบอย่างน้อย 4 จุด");
+      return;
+    }
     parcelDrawHandler.addVertex(center);
     syncActiveParcelDrawingUi();
   }
@@ -2154,6 +2247,7 @@
     }
 
     const vertexCount = getActiveParcelDrawVertexCount();
+    drawingSnapPoint = null;
     if (vertexCount > 1 && typeof parcelDrawHandler.deleteLastVertex === "function") {
       parcelDrawHandler.deleteLastVertex();
     } else if (vertexCount === 1) {
@@ -2176,8 +2270,11 @@
   }
 
   function isActiveParcelShapeValid() {
-    if (getActiveParcelDrawVertexCount() >= 3 && getActiveParcelDrawAreaRai() > 0) return true;
-    window.MapUi.showMapNotice("ขอบเขตแปลงไม่ถูกต้อง กรุณาเพิ่มหรือปรับจุดก่อนเสร็จสิ้น");
+    const points = getDrawingPoints();
+    const closingIntersects = points.length >= 3 &&
+      parcelDrawHandler._poly?.newLatLngIntersects?.(points[0], true);
+    if (window.MapDrawingTools.canFinish(points) && getActiveParcelDrawAreaRai() > 0 && !closingIntersects) return true;
+    window.MapUi.showMapNotice("ขอบเขตแปลงไม่ถูกต้อง ต้องมีอย่างน้อย 4 จุดไม่ซ้ำ และเส้นต้องไม่ตัดกัน");
     return false;
   }
 
@@ -2207,6 +2304,8 @@
       return;
     }
 
+    clearDrawingCoordinate();
+    drawingCoordinateVisible = false;
     parcelDrawHandler.disable();
     resetParcelDrawingState();
   }
@@ -2239,6 +2338,9 @@
         return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
       })(),
     });
+    drawingCoordinateVisible = true;
+    drawingCoordinateParcelId = parcel.id;
+    showDrawingCoordinate(window.MapDrawingTools.interiorPoint(getOuterLatLngRing(layer.getLatLngs())));
     await openTemporaryParcelForm(parcel.id);
   }
 
@@ -2253,6 +2355,10 @@
     }
 
     clearSavedParcelHighlight();
+    startupLocationGuard.cancel();
+    clearDrawingCoordinate();
+    drawingCoordinateVisible = false;
+    drawingSnapPoint = null;
     isParcelDrawingActive = true;
     mobileParcelDrawingVertexCount = 0;
     syncLocationActionState();
@@ -2270,6 +2376,7 @@
 
   function initTemporaryParcels(map) {
     temporaryParcelLayers.addTo(map);
+    drawingMeasureLayers = new L.FeatureGroup().addTo(map);
     applyLeafletDrawThaiText();
     parcelDrawHandler = new L.Draw.Polygon(map, {
       allowIntersection: false,
@@ -2279,6 +2386,59 @@
     });
     // Leaflet Draw checks vertex count, then disables drawing after draw:created.
     parcelDrawHandler._shapeIsValid = isActiveParcelShapeValid;
+    // Mobile uses the reticle preview, not Leaflet Draw's mouse-position guide.
+    const originalUpdateGuide = parcelDrawHandler._updateGuide;
+    if (typeof originalUpdateGuide === "function") {
+      parcelDrawHandler._updateGuide = function (...args) {
+        if (window.MapUi.isMobileLayout()) {
+          this._clearGuides();
+          return;
+        }
+        return originalUpdateGuide.apply(this, args);
+      };
+    }
+    const originalAddVertex = parcelDrawHandler.addVertex;
+    parcelDrawHandler.addVertex = function (point) {
+      if (getDrawingPoints().some((existing) => window.MapDrawingTools.samePoint(existing, point))) {
+        window.MapUi.showMapNotice("จุดนี้มีอยู่แล้ว กรุณาเลือกจุดใหม่ หรือกดเสร็จสิ้น");
+        return;
+      }
+      originalAddVertex.call(this, point);
+      syncActiveParcelDrawingUi();
+    };
+    const originalFinishShape = parcelDrawHandler._finishShape;
+    parcelDrawHandler._finishShape = function () {
+      if (window.MapUi.isMobileLayout()) {
+        window.MapUi.showMapNotice("กดปุ่มเสร็จสิ้นเพื่อยืนยันขอบเขตแปลง");
+        return;
+      }
+      return originalFinishShape.call(this);
+    };
+    map.on(L.Draw.Event.DRAWVERTEX, () => { drawingSnapPoint = null; syncActiveParcelDrawingUi(); });
+    map.on("move", scheduleDrawingMeasures);
+    map.on("zoomstart", () => {
+      drawingMapZooming = true;
+      drawingSnapPoint = null;
+      clearDrawingMeasures();
+      if (isParcelDrawingActive) {
+        parcelDrawHandler._clearGuides?.();
+        window.MapUi.setDrawingPreview?.({ distance: null, snapped: false });
+      }
+    });
+    map.on("movestart", () => {
+      drawingSnapPoint = null;
+      window.MapUi.setDrawingPreview?.({ distance: null, snapped: false });
+    });
+    map.on("moveend", snapDrawingToFirst);
+    map.on("zoomend", () => {
+      drawingMapZooming = false;
+      if (!window.MapUi.isMobileLayout()) {
+        clearDrawingMeasures();
+        if (isParcelDrawingActive) clearDrawingCoordinate();
+      } else if (isParcelDrawingActive) {
+        snapDrawingToFirst();
+      }
+    });
 
     map.on(L.Draw.Event.CREATED, handleDrawCreated);
     map.on(L.Draw.Event.DRAWSTOP, () => {
@@ -2296,6 +2456,7 @@
       onMobileAddVertex: addMobileParcelVertex,
       onMobileUndoVertex: undoMobileParcelVertex,
       onMobileFinish: finishMobileParcelDrawing,
+      onToggleDrawingCoordinate: toggleDrawingCoordinate,
       onOpenSavedParcels: () => {
         if (window.MapParcelManagement) {
           window.MapParcelManagement.openMyParcelsSheet();
@@ -2393,6 +2554,11 @@
     const overlayLayers = window.MapLayers.createOverlayLayers(map);
 
     appMap = map;
+    map.on("dragstart zoomstart", () => startupLocationGuard.cancel());
+    const mapContainer = map.getContainer?.();
+    for (const event of ["pointerdown", "wheel", "keydown"]) {
+      mapContainer?.addEventListener(event, () => startupLocationGuard.cancel(), { once: true, passive: true });
+    }
     showFloodRasterPointDetail = typeof overlayLayers.showFloodRasterPointDetail === "function"
       ? overlayLayers.showFloodRasterPointDetail
       : null;
@@ -2407,7 +2573,26 @@
     initSavedParcels(map);
     if (isLiffModeEnabled() || window.MapLiffMode?.isLocalDevCandidate?.()) {
       window.MapLiffMode.initialize()
-        .then(() => {
+        .then(async () => {
+          if (window.MapLiffMode.isReady()) {
+            await window.MapUserProfile.ensure();
+            window.MapParcelOutboxActions.onChange((_state, event) => {
+              if (event?.type === "settled" && event.result?.saveSummary?.parcelSaved) {
+                window.MapParcelManagement.refreshSavedParcelsState().catch(() => {
+                  window.MapUi.showLocationMessage("\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01\u0e41\u0e1b\u0e25\u0e07\u0e41\u0e25\u0e49\u0e27 \u0e41\u0e15\u0e48\u0e42\u0e2b\u0e25\u0e14\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23\u0e44\u0e21\u0e48\u0e2a\u0e33\u0e40\u0e23\u0e47\u0e08");
+                });
+              }
+            });
+            window.MapParcelOutboxUi.mount({map,store:window.MapParcelOutboxStore,
+              sync:window.MapParcelOutboxActions.getSync(),getCurrentUser:()=>{
+                const state=window.MapParcelOutboxActions.getSync().getState();
+                const profile=window.MapUserProfile.getVerifiedSnapshot();
+                if (state.userId && profile?.userId && state.userId !== profile.userId) return null;
+                return state.userId ? {userId:state.userId} : profile;
+              }});
+            window.MapParcelOutboxActions.start();
+            window.MapSharedOutlines.start(map);
+          }
           const liffReady = window.MapLiffMode && window.MapLiffMode.isReady();
           syncLocationActionState();
           if (window.MapParcelManagement) {
@@ -2439,6 +2624,22 @@
     processDetailLinkLocation().catch(() => {
       window.MapUi.showLocationMessage(window.MapUi.text.apiError);
     });
+    requestStartupLocation();
+  }
+
+  function requestStartupLocation() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("lat") || params.has("lng") || params.has("parcelId") ||
+      !window.isSecureContext || !navigator.geolocation) return;
+    const startingRevision = selectedPointRevision;
+    const accepts = () => startupLocationGuard.accepts() && startingRevision === selectedPointRevision &&
+      !isParcelDrawingActive && !isParcelInteractionLocked();
+    navigator.geolocation.getCurrentPosition((position) => {
+      if (!accepts()) return;
+      handleLocationSuccess(position);
+    }, (error) => {
+      if (accepts()) handleLocationError(error);
+    }, GEOLOCATION_OPTIONS);
   }
 
   function handleMapClick(event) {
@@ -2487,6 +2688,7 @@
   }
 
   function requestCurrentLocation() {
+    startupLocationGuard.cancel();
     if (isParcelInteractionLocked()) {
       window.MapUi.showLocationMessage(window.MapUi.text.parcelEditLocked);
       return;
@@ -2542,7 +2744,9 @@
     if (!locationMarker) {
       locationMarker = L.marker(latLng, {
         draggable: true,
+        bubblingMouseEvents: false,
       }).addTo(appMap);
+      locationMarker.on("click", dismissSelectedPoint);
       locationMarker.on("dragstart", () => {
         invalidateConfirmedPoint();
       });
@@ -2678,6 +2882,8 @@
         signal: requestController.signal,
       });
 
+      if (pointRequestController !== requestController || selectedPointRevision !== requestPointRevision) return;
+
       if (data.success === false) {
         throw new Error(data.error || window.MapUi.text.apiError);
       }
@@ -2715,6 +2921,7 @@
         });
       }
     } catch (error) {
+      if (pointRequestController !== requestController || selectedPointRevision !== requestPointRevision) return;
       if (error.name === "AbortError") {
         return;
       }
@@ -2732,10 +2939,10 @@
     } finally {
       if (pointRequestController === requestController) {
         pointRequestController = null;
+        isPointAnalysisLoading = false;
+        window.MapUi.setConfirmEnabled(isValidSelectedLocation());
+        syncPointConfirmationState();
       }
-      isPointAnalysisLoading = false;
-      window.MapUi.setConfirmEnabled(isValidSelectedLocation());
-      syncPointConfirmationState();
     }
   }
 

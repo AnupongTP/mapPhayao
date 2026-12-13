@@ -104,6 +104,27 @@
     };
   }
 
+  function captureOfflineSnapshot(parcel) {
+    const geometry = cloneGeometry(parcel?.geometry);
+    const polygons = geometry?.type === "Polygon" ? [geometry.coordinates]
+      : geometry?.type === "MultiPolygon" ? geometry.coordinates : null;
+    const validRing = (ring) => Array.isArray(ring) && ring.length >= 4 &&
+      ring.every(point => Array.isArray(point) && point.length >= 2 &&
+        Number.isFinite(point[0]) && Math.abs(point[0]) <= 180 &&
+        Number.isFinite(point[1]) && Math.abs(point[1]) <= 90) &&
+      ring[0][0] === ring[ring.length-1][0] && ring[0][1] === ring[ring.length-1][1];
+    if (!polygons?.length || !polygons.every(polygon => Array.isArray(polygon) && polygon.length && polygon.every(validRing))) {
+      throw new Error("ขอบเขตแปลงไม่ถูกต้อง");
+    }
+    return {
+      geometry, parcelName: parcel.name || "", cropType: parcel.cropType,
+      riceVariety: parcel.riceVariety, plantingDate: parcel.plantingDate, note: parcel.note || "",
+      recorderRole: parcel.recorderRole, landownerFirstName: parcel.landownerFirstName || null,
+      landownerLastName: parcel.landownerLastName || null,
+      waterSources: [...(parcel.waterSources || [])], waterSourceOther: parcel.waterSourceOther || null,
+    };
+  }
+
   function markSaveSucceeded(parcel, snapshot, savedParcel) {
     const state = ensurePersistenceState(parcel);
     if (!snapshot || snapshot.geometryRevision !== state.geometryRevision) {
@@ -184,6 +205,7 @@
     markAnalysisStale,
     canSaveAnalyzedParcel,
     captureSaveSnapshot,
+    captureOfflineSnapshot,
     markSaveSucceeded,
     markSaveFailed,
     markSavedParcelOpened,

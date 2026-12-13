@@ -107,12 +107,20 @@
     hideParcelButtons: false,
     parcelPanel: null,
     parcelList: null,
+    desktopDrawTools: null,
     mobileDrawHud: null,
     mobileDrawHint: null,
     mobileDrawUndoButton: null,
     mobileDrawAddButton: null,
     mobileDrawFinishButton: null,
     mobileDrawCancelButton: null,
+    mobileDrawHelp: null,
+    mobileDrawCoordinateButton: null,
+    mobileDrawReticle: null,
+    mobileDrawDistance: null,
+    menuToggle: null,
+    closeMenu: null,
+    controlContainer: null,
   };
   const mobileLayerDrawerState = {
     control: null,
@@ -628,7 +636,9 @@
     const row = createElement("div", "result-field");
     const display = createElement("dd", "result-value");
     if (renderer) {
-      display.appendChild(renderer(value));
+      const renderedValue = renderer(value);
+      if (renderedValue.classList?.contains("coordinate-map-link")) row.classList.add("result-field--coordinate");
+      display.appendChild(renderedValue);
     } else {
       display.textContent = formatter ? formatter(value) : formatters.formatValue(value);
     }
@@ -1058,8 +1068,8 @@
 
   function updateLocationList(list, location) {
     list.replaceChildren();
-    appendField(list, "Latitude", location?.lat, formatters.formatCoordinate);
-    appendField(list, "Longitude", location?.lng, formatters.formatCoordinate);
+    appendField(list, "ละติจูด", location?.lat, formatters.formatCoordinate);
+    appendField(list, "ลองจิจูด", location?.lng, formatters.formatCoordinate);
     appendField(list, "แหล่งที่มา", location?.source, formatSource);
   }
 
@@ -1074,6 +1084,11 @@
     ensureLocationPanel();
     document.getElementById("location-status").textContent = message;
     document.getElementById("location-instruction").textContent = instruction || TEXT.instruction;
+  }
+
+  function clearPointSelectionDisplay() {
+    updateLocationValues(null);
+    setLocationStatus("ยังไม่ได้เลือกตำแหน่ง");
   }
 
   function setConfirmEnabled(isEnabled) {
@@ -1462,7 +1477,7 @@
   }
 
   function openTemporaryParcelPanel() {
-    if (!parcelControlState.parcelPanel || !parcelControlState.temporaryParcelButton) {
+    if (!parcelControlState.parcelPanel || !parcelControlState.temporaryParcelButton || parcelControlState.temporaryParcelButton.hidden) {
       return;
     }
 
@@ -1505,9 +1520,9 @@
         shouldHideControls || !parcelControlState.hasSavedParcels;
     }
     if (parcelControlState.temporaryParcelButton) {
-      parcelControlState.temporaryParcelButton.hidden =
-        shouldHideControls || !parcelControlState.hasTemporaryParcels;
+      parcelControlState.temporaryParcelButton.hidden = true;
     }
+    if (parcelControlState.parcelPanel) parcelControlState.parcelPanel.hidden = true;
   }
 
   function setSavedParcelsControlVisible(hasSavedParcels) {
@@ -1620,11 +1635,102 @@
     });
   }
 
+  function createParcelSaveSummaryContent(summary) {
+    const content = createElement("div", "parcel-save-alert-summary");
+    if (summary.localOnly) {
+      content.appendChild(createElement("p", null, `รับข้อมูลแปลงและรูปภาพ ${summary.total} รูปไว้ในเครื่องแล้ว ระบบจะตรวจสอบผลและส่งข้อมูลส่วนที่เหลือเมื่อพร้อม`));
+      return content;
+    }
+    const name = createElement("dl", "parcel-save-alert-summary-name");
+    name.append(createElement("dt", null, "ชื่อแปลง"), createElement("dd", null, summary.parcelName || "ยังไม่ระบุ"));
+    const data = createElement("div", `parcel-save-alert-summary-item ${summary.parcelSaved ? "is-success" : "is-pending"}`);
+    data.append(createElement("strong", null, `${summary.parcelSaved ? "✓" : "!"} ${summary.editing ? "ข้อมูลแปลง" : "ข้อมูลและขอบเขตแปลง"}`),
+      createElement("p", null, summary.parcelSaved ? "บันทึกเรียบร้อยแล้ว" : "ยังไม่ได้ยืนยันการบันทึก"));
+    const photos = createElement("div", `parcel-save-alert-summary-item ${summary.total && summary.succeeded === summary.total ? "is-success" : "is-pending"}`);
+    photos.append(createElement("strong", null, "รูปภาพ"), createElement("p", null,
+      summary.editing ? `มีรูปภาพในแปลง ${summary.photoCount}/5 รูป`
+        : summary.total ? `บันทึกสำเร็จ ${summary.succeeded}/${summary.total} รูป` : "ไม่ได้แนบรูปภาพ"));
+    [["failed", "ไม่สำเร็จ"], ["ambiguous", "รอตรวจสอบผล"], ["unprocessed", "ยังไม่ได้ดำเนินการ"]].forEach(([key, label]) => {
+      if (summary[key] > 0) photos.appendChild(createElement("p", null, `${label} ${summary[key]} รูป`));
+    });
+    content.append(name, data, photos);
+    if (summary.parcelSaved !== true) {
+      content.appendChild(createElement("p", "parcel-save-alert-summary-note", "ข้อมูลและรูปภาพยังเก็บไว้ในเครื่อง กรุณาตรวจสอบรายการรอส่งก่อนดำเนินการต่อ"));
+    }
+    if (summary.parcelSaved && summary.succeeded < summary.total) {
+      content.appendChild(createElement("p", "parcel-save-alert-summary-note", "ตรวจสอบรูปได้ใน “แปลงของฉัน” ก่อนเพิ่มรูปอีกครั้ง"));
+    }
+    return content;
+  }
+
+  function createParcelSaveProgress({ editing = false } = {}) {
+    const alert = window.Swal;
+    if (typeof alert?.fire !== "function") {
+      throw new Error("โหลดหน้าต่างสถานะไม่สำเร็จ กรุณารีเฟรชหน้าแล้วลองอีกครั้ง");
+    }
+    const sharedOptions = {
+      heightAuto: false,
+      scrollbarPadding: false,
+      returnFocus: false,
+      allowOutsideClick: false,
+      buttonsStyling: false,
+      customClass: {
+        container: "parcel-save-alert-container",
+        popup: "parcel-save-alert",
+        confirmButton: "panel-button parcel-save-alert-confirm",
+        loader: "parcel-save-alert-loader",
+      },
+    };
+    alert.fire({
+      ...sharedOptions,
+      titleText: editing ? "กำลังบันทึกการแก้ไข" : "กำลังบันทึกแปลง",
+      text: editing ? "กำลังตรวจสอบรายการแก้ไข..." : "กำลังเริ่มบันทึกแปลง...",
+      footer: "กรุณารอจนเสร็จ และอย่าเพิ่งปิดหน้านี้",
+      showConfirmButton: false,
+      allowEscapeKey: false,
+      didOpen: (popup) => {
+        if (alert.getPopup() !== popup || !popup.isConnected) return;
+        popup.setAttribute("aria-busy", "true");
+        const message = alert.getHtmlContainer();
+        message.setAttribute("role", "status");
+        message.setAttribute("aria-live", "polite");
+        message.setAttribute("aria-atomic", "true");
+        alert.showLoading();
+      },
+    });
+    const progressPopup = alert.getPopup();
+    const progressMessage = alert.getHtmlContainer();
+    return {
+      update(text) {
+        // Swal.update re-renders actions and hides them when all buttons are hidden,
+        // including the loader. Change only the status text to keep it spinning.
+        if (alert.getPopup() === progressPopup && progressMessage) progressMessage.textContent = text;
+      },
+      finish(state, text, summary) {
+        if (!editing && summary && !summary.localOnly && summary.parcelSaved !== true) state = "attention";
+        return alert.fire({
+          ...sharedOptions,
+          titleText: editing ? state === "success" ? "บันทึกการแก้ไขสำเร็จ"
+            : state === "partial" ? "บันทึกการแก้ไขยังไม่ครบ" : "บันทึกการแก้ไขไม่สำเร็จ"
+            : summary?.localOnly ? "เก็บไว้ในเครื่องแล้ว" : state === "attention" ? "เก็บไว้ในเครื่องแล้ว ต้องตรวจสอบ" : state === "success" ? "บันทึกแปลงสำเร็จ"
+            : state === "partial" ? summary && summary.succeeded < summary.total
+              ? "บันทึกแปลงแล้ว รูปภาพยังไม่ครบ" : "บันทึกแปลงแล้ว แต่ยังไม่ครบทุกขั้นตอน" : "บันทึกยังไม่สำเร็จ",
+          ...(summary ? { html: createParcelSaveSummaryContent(summary) } : { text }),
+          icon: state === "success" ? "success" : ["partial", "attention"].includes(state) ? "warning" : "error",
+          iconColor: state === "success" ? "#0f766e" : ["partial", "attention"].includes(state) ? "#925600" : "#b91c1c",
+          confirmButtonText: "ตกลง",
+          allowEscapeKey: true,
+        });
+      },
+    };
+  }
+
   function promptParcelName(options) {
     return new Promise((resolve) => {
       const previousFocus = document.activeElement;
       const backdrop = createElement("div", "parcel-modal-backdrop");
       const modal = createElement("div", "parcel-modal");
+      modal.classList.add("parcel-input-modal");
       const title = createElement("h3", null, options?.title || TEXT.parcelNameField);
       title.id = `parcel-modal-title-${Date.now()}`;
       modal.setAttribute("role", "dialog");
@@ -1639,6 +1745,7 @@
       input.maxLength = 120;
       label.appendChild(input);
       if (options?.allowPhotos) {
+        input.placeholder = "เว้นว่างเพื่อตั้งชื่ออัตโนมัติ";
         label.appendChild(createElement("span", "parcel-name-help", "ไม่ระบุชื่อ ระบบจะตั้งชื่อแปลงให้อัตโนมัติ"));
       }
       const initialPhotos = options?.initialDetails?.photos || [];
@@ -1646,12 +1753,20 @@
       const addedPhotos = [];
       const details = options?.allowPhotos ? createElement("div", "parcel-details-fields") : null;
       const detailInputs = {};
+      const cultivationGroup = details ? createElement("section", "parcel-form-section") : null;
+      const attachmentsGroup = details ? createElement("section", "parcel-form-section") : null;
+      let waterField = null;
+      let ownerField = null;
       if (details) {
+        ownerField = window.MapUserProfile.createOwnerField(options.initialDetails || {});
+        cultivationGroup.append(createElement("h4", "parcel-form-section-title", "ข้อมูลแปลงและการเพาะปลูก"), label);
+        attachmentsGroup.append(createElement("h4", "parcel-form-section-title", "รูปภาพและหมายเหตุ"));
+        details.append(ownerField.element, cultivationGroup);
         const today = new Date();
         const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
         const fields = [
           { key: "cropType", label: "ชนิดพืช", tag: "select" },
-          { key: "riceVariety", label: "พันธุ์", tag: "input" },
+          { key: "riceVariety", label: "พันธุ์ *", tag: "input" },
           { key: "plantingDate", label: "วันที่ปลูก", tag: "input" },
         ];
         fields.forEach(({ key, label: fieldLabel, tag }) => {
@@ -1668,15 +1783,23 @@
             });
           } else {
             control.type = key === "plantingDate" ? "date" : "text";
-            if (key === "riceVariety") control.maxLength = 120;
+            if (key === "riceVariety") {
+              control.maxLength = 120;
+              control.required = true;
+              control.setAttribute("aria-required", "true");
+              control.placeholder = "พิมพ์ค้นหาหรือระบุชื่อพันธุ์";
+            }
           }
           control.value = options.initialDetails?.[key] ?? (key === "plantingDate"
             ? localDate
             : key === "cropType" ? "rice" : "");
           detailInputs[key] = control;
           field.appendChild(control);
-          details.appendChild(field);
+          cultivationGroup.appendChild(field);
         });
+        window.MapCropVarieties.attach(detailInputs.riceVariety, detailInputs.cropType);
+        waterField = window.MapParcelWater.create(options.initialDetails || {});
+        details.appendChild(waterField.element);
       }
       let photoSection = null;
       let photoStrip = null;
@@ -1747,10 +1870,12 @@
         const noteInput = document.createElement("textarea");
         noteInput.name = "note";
         noteInput.maxLength = 5000;
+        noteInput.placeholder = "เช่น พื้นที่ลุ่ม น้ำขังหลังฝนตก หรือมีทางน้ำผ่านแปลง";
         noteInput.value = options.initialDetails?.note || "";
         detailInputs.note = noteInput;
         noteLabel.appendChild(noteInput);
-        details.append(photoSection, noteLabel);
+        attachmentsGroup.append(photoSection, noteLabel);
+        details.appendChild(attachmentsGroup);
       }
 
       function renderPendingPhotos() {
@@ -1771,18 +1896,25 @@
             renderPendingPhotos();
             error.textContent = "";
           });
+          if (options?.canRemovePhoto && !options.canRemovePhoto(photo)) remove.disabled = true;
           card.append(image, remove);
           photoStrip.appendChild(card);
         });
         photoCount.textContent = `รูปภาพ ${photos.length}/5 รูป`;
       }
       renderPendingPhotos();
+      if (options?.metadataReadonly) {
+        [input, ...details.querySelectorAll('input,select,textarea,button')]
+          .filter(control => !photoSection.contains(control)).forEach(control => { control.disabled = true; });
+      }
       const error = createElement("p", "parcel-modal-error", "");
       error.setAttribute("role", "status");
       error.setAttribute("aria-live", "polite");
       const actions = createElement("div", "parcel-modal-actions");
-      const cancelButton = createElement("button", "panel-button secondary", "ยกเลิก");
-      uiIcons.setActionLabel(cancelButton, "ยกเลิก");
+      const cancelButton = createElement("button", "panel-close panel-icon-action panel-close-icon");
+      cancelButton.replaceChildren(uiIcons.create("close"));
+      cancelButton.setAttribute("aria-label", "ยกเลิก");
+      cancelButton.title = "ยกเลิก";
       cancelButton.type = "button";
       const confirmButton = createElement(
         "button",
@@ -1793,6 +1925,7 @@
       confirmButton.type = "button";
 
       let submitting = false;
+      let cancelling = false;
       let closed = false;
       const currentDetails = () => ({
         name: input.value.trim(), photos,
@@ -1800,6 +1933,8 @@
         riceVariety: detailInputs.riceVariety.value.trim(),
         plantingDate: detailInputs.plantingDate.value,
         note: detailInputs.note.value.trim(),
+        ...waterField.read(),
+        ...ownerField.read(),
       });
       const close = (result, photoHandling = "normal") => {
         if (closed) return;
@@ -1808,7 +1943,7 @@
         if (photoHandling === "normal") {
           if (!result) addedPhotos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
           else [...initialPhotos, ...addedPhotos].filter((photo) => !photos.includes(photo)).forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
-        } else if (photoHandling === "preserve") {
+        } else if (photoHandling === "preserve" || photoHandling === "released") {
           [...initialPhotos, ...addedPhotos].filter((photo) => !photos.includes(photo))
             .forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
         }
@@ -1817,11 +1952,17 @@
       };
 
       const submit = async () => {
-        if (submitting) return;
+        if (submitting || cancelling || closed) return;
         const value = input.value.trim();
         if (!value && !options?.allowPhotos) {
           error.textContent = TEXT.parcelNameRequired;
           input.focus();
+          return;
+        }
+        if (details && !detailInputs.riceVariety.value.trim()) {
+          error.textContent = "กรุณาระบุพันธุ์";
+          detailInputs.riceVariety.setAttribute("aria-invalid", "true");
+          detailInputs.riceVariety.focus();
           return;
         }
         if (details && !detailInputs.plantingDate.value) {
@@ -1829,34 +1970,67 @@
           detailInputs.plantingDate.focus();
           return;
         }
+        const ownerError = ownerField?.validate();
+        if (ownerError) { error.textContent = ownerError; return; }
+        const waterError = waterField?.validate();
+        if (waterError) {
+          error.textContent = waterError;
+          return;
+        }
+        if (options?.onLocalSave) {
+          submitting = true; confirmButton.disabled = true; cancelButton.disabled = true;
+          const repairControls = [...modal.querySelectorAll('input,select,textarea,button')].filter(control=>!control.disabled);
+          repairControls.forEach(control=>{control.disabled=true;});
+          try { await options.onLocalSave(currentDetails()); close(true); }
+          catch (reason) { error.textContent = reason?.message || "แก้ไขข้อมูลในเครื่องไม่สำเร็จ"; }
+          finally { repairControls.forEach(control=>{control.disabled=false;}); submitting = false; confirmButton.disabled = false; cancelButton.disabled = false; }
+          return;
+        }
         if (options?.onSubmit) {
           submitting = true;
           confirmButton.disabled = true;
           cancelButton.disabled = true;
+          const lockedControls = [...modal.querySelectorAll("input, select, textarea, button")]
+            .filter(control => !control.disabled);
+          lockedControls.forEach(control => { control.disabled = true; });
           error.classList.add("is-progress");
           error.textContent = "กำลังบันทึกแปลง...";
+          let progress;
           try {
+            progress = createParcelSaveProgress();
             const result = await options.onSubmit(currentDetails(), (message) => {
               error.textContent = message;
+              progress.update(message);
             });
+            await progress.finish(result?.needsAttention ? "attention" : result?.partialSuccess ? "partial" : "success",
+              result?.message || "บันทึกข้อมูลแปลงและรูปภาพเรียบร้อยแล้ว", result?.saveSummary);
             close(result, "released");
           } catch (submitError) {
             error.classList.remove("is-progress");
             error.textContent = submitError?.message || "บันทึกแปลงไม่สำเร็จ กรุณาลองใหม่";
+            if (progress) await progress.finish(submitError?.parcelSaved ? "partial" : "error", error.textContent, submitError?.saveSummary);
             submitting = false;
+            lockedControls.forEach(control => { control.disabled = false; });
             confirmButton.disabled = false;
             cancelButton.disabled = false;
             input.focus();
           }
           return;
         }
-        close(value);
+        close(options?.allowPhotos ? true : value);
       };
 
-      const cancel = () => {
-        if (submitting) return;
-        if (options?.onCancel) options.onCancel(currentDetails());
-        close(null, options?.onCancel ? "preserve" : "normal");
+      const cancel = async () => {
+        if (submitting || cancelling || closed) return;
+        cancelling = true;
+        try {
+          if (options?.onCancel && await options.onCancel(currentDetails()) === false) return;
+          close(null, options?.onCancel ? "preserve" : "normal");
+        } catch {
+          error.textContent = "ไม่สามารถยกเลิกได้ กรุณาลองใหม่";
+        } finally {
+          cancelling = false;
+        }
       };
       cancelButton.addEventListener("click", cancel);
       confirmButton.addEventListener("click", submit);
@@ -1890,14 +2064,26 @@
         }
       });
 
-      actions.append(cancelButton, confirmButton);
-      modal.append(title, label);
+      actions.append(confirmButton);
+      const header = createElement("header", "parcel-input-modal-header");
+      header.append(title, cancelButton);
+      modal.appendChild(header);
       if (details) modal.appendChild(details);
+      else modal.appendChild(label);
       modal.append(error, actions);
       backdrop.appendChild(modal);
       document.body.appendChild(backdrop);
       input.focus();
       input.select();
+      if (options?.allowPhotos) {
+        // Preview only; failures must not block the form or overwrite a typed name.
+        Promise.resolve().then(() => window.MapApi.getParcelNameSuggestion())
+          .then((result) => {
+            if (!closed && result?.success === true && /^แปลงที่ [1-9][0-9]*$/.test(result.parcelName)) {
+              input.placeholder = result.parcelName;
+            }
+          }).catch(() => {});
+      }
     });
   }
 
@@ -1975,6 +2161,8 @@
 
     appendSection(content, "ข้อมูลพื้นที่แปลง", [
       { label: "ชื่อแปลง", value: analysis.name || parcelState.name },
+      { label: "เจ้าของแปลง", value: window.MapUserProfile.ownerName(parcelState.savedParcel || parcelState) },
+      { label: "การใช้น้ำในแปลง", value: window.MapParcelWater.format(parcelState.savedParcel || parcelState) },
       { label: "พื้นที่ตารางเมตร", value: parcel.areaSquareMeters, formatter: formatters.formatAreaSqm },
       { label: "พื้นที่ไร่", value: parcel.areaRai, formatter: formatters.formatAreaRai },
       { label: "ตำบล", value: location.tambons, formatter: formatters.formatList },
@@ -2056,6 +2244,8 @@
     detailsButton.type = "button";
 
     appendField(list, "พื้นที่", parcel.areaSquareMeters, formatters.formatThaiLandArea);
+    appendField(list, "เจ้าของแปลง", window.MapUserProfile.ownerName(parcelState));
+    appendField(list, "การใช้น้ำในแปลง", window.MapParcelWater.format(parcelState));
     appendField(
       list,
       "ข้าว",
@@ -2224,15 +2414,6 @@
       return;
     }
 
-    const riceDisplay = getPointSuitabilityDisplay(
-      payload.riceLandSuitability,
-      TEXT.pointNoRiceCoverage,
-    );
-    const maizeDisplay = getPointSuitabilityDisplay(
-      payload.maizeLandSuitability,
-      TEXT.pointNoMaizeCoverage,
-    );
-
     appendParcelResultCard(content, "ข้อมูลตำแหน่ง", [
       { label: "จังหวัด", value: location.province },
       { label: "อำเภอ", value: location.amphoe },
@@ -2242,20 +2423,7 @@
       { label: "พิกัด", value: clickedPoint, renderer: createCoordinateMapLink },
     ]);
 
-    content.appendChild(
-      createPointCropResultCard(
-        TEXT.riceSuitabilityTitle,
-        payload.riceLandSuitability,
-        riceDisplay,
-      ),
-    );
-    content.appendChild(
-      createPointCropResultCard(
-        TEXT.maizeSuitabilityTitle,
-        payload.maizeLandSuitability,
-        maizeDisplay,
-      ),
-    );
+    content.appendChild(createCombinedSuitabilityCard(payload));
 
     const hazardSection = renderHazardHistorySection(payload.hazardHistory);
     if (hazardSection) {
@@ -2427,6 +2595,75 @@
     });
     container.textContent = `แหล่งข้อมูลความเหมาะสมของที่ดิน: ${texts.join(" | ")}`;
     return container;
+  }
+
+  function createCombinedSuitabilityCard(data, isParcel = false) {
+    const card = createElement("section", "parcel-result-card combined-suitability-card");
+    card.appendChild(createElement("h3", "parcel-result-card-title", "ความเหมาะสมของที่ดิน"));
+    const body = createElement("div", "parcel-result-card-body");
+    const sources = [];
+    [
+      { name: "ข้าว", suitability: data.riceLandSuitability,
+        noCoverage: isParcel ? TEXT.parcelNoRiceCoverage : TEXT.pointNoRiceCoverage },
+      { name: "ข้าวโพด", suitability: data.maizeLandSuitability,
+        noCoverage: isParcel ? TEXT.parcelNoMaizeCoverage : TEXT.pointNoMaizeCoverage },
+    ].forEach(({ name, suitability, noCoverage }) => {
+      const crop = createElement("section", "combined-suitability-crop");
+      crop.setAttribute("aria-label", name);
+      const line = createElement("div", "combined-suitability-line");
+      line.appendChild(createElement("h4", "combined-suitability-name", name));
+      const items = isParcel ? getSortedSuitabilityItems(suitability) : [];
+      const primary = isParcel ? items[0] : hasPointSuitabilityData(suitability) ? suitability : null;
+      if (!primary) {
+        line.appendChild(createElement("span", "combined-suitability-unavailable", "ไม่มีข้อมูล"));
+        crop.append(line, createElement("p", "combined-suitability-note", noCoverage));
+        body.appendChild(crop);
+        return;
+      }
+      line.append(createSuitabilityBadge(primary.class), createElement("span", "combined-suitability-label",
+        primary.label || suitabilityLabels[primary.class] || primary.class));
+      crop.appendChild(line);
+      sources.push({ title: name, sourceName: suitability.sourceName });
+      if (isParcel) {
+        crop.appendChild(createElement("p", "combined-suitability-metrics",
+          formatters.formatAreaPercentLine(primary.areaRai, primary.percentOfParcel, {
+            includeParcelSuffix: isFullParcelClass(primary, items),
+          })));
+        if (items.length > 1) {
+          crop.appendChild(createElement("p", "combined-suitability-note", "ระดับที่มีพื้นที่มากที่สุดในแปลง"));
+          const distribution = createElement("details", "combined-suitability-distribution");
+          distribution.appendChild(createElement("summary", null, "ดูสัดส่วนพื้นที่"));
+          const list = createElement("div", "parcel-crop-result__distribution-list");
+          items.forEach((item) => {
+            const row = createElement("div", "parcel-crop-result__distribution-item");
+            row.append(
+              createElement("span", "parcel-crop-result__distribution-class", `${item.class} — ${item.label || item.class}`),
+              createElement("span", "parcel-crop-result__distribution-metrics",
+                formatters.formatAreaPercentLine(item.areaRai, item.percentOfParcel)),
+            );
+            list.appendChild(row);
+          });
+          distribution.appendChild(list);
+          crop.appendChild(distribution);
+        }
+      }
+      body.appendChild(crop);
+    });
+    const sourceEntries = collectSuitabilitySources(sources);
+    if (sourceEntries.length) {
+      const attribution = createElement("dl", "combined-suitability-attribution");
+      const sourceText = sourceEntries.map(([source, crops]) => sourceEntries.length === 1
+        ? source : `${crops.join(", ")}: ${source}`).join(" · ");
+      attribution.append(
+        createElement("dt", null, "แหล่งข้อมูล"), createElement("dd", null, sourceText),
+        createElement("dt", null, "คำอธิบาย"), createElement("dd", null,
+          sourceEntries.length === 1 && sourceEntries[0][0] === "กรมพัฒนาที่ดิน"
+            ? TEXT.riceSuitabilitySource : "ผลจากชั้นข้อมูลความเหมาะสมของที่ดินตามแหล่งข้อมูลที่ระบุ"),
+      );
+      body.appendChild(attribution);
+    }
+    card.appendChild(body);
+    return card;
   }
 
   function getParcelPopupSuitabilityText(data, noCoverageText) {
@@ -2623,7 +2860,7 @@
     photoViewer.close.focus();
   }
 
-  function confirmAction({ title, message, continueText, confirmText }) {
+  function confirmAction({ title, message, continueText, confirmText, destructive = false }) {
     return new Promise((resolve) => {
       const previousFocus = document.activeElement;
       const backdrop = createElement("div", "parcel-modal-backdrop");
@@ -2632,7 +2869,7 @@
       const description = createElement("p", "parcel-confirm-message", message);
       const actions = createElement("div", "parcel-modal-actions");
       const keep = createElement("button", "panel-button secondary", continueText);
-      const proceed = createElement("button", "panel-button parcel-confirm-destructive", confirmText);
+      const proceed = createElement("button", `panel-button parcel-confirm-destructive${destructive ? " danger" : ""}`, confirmText);
       const id = `parcel-confirm-${Date.now()}`;
       heading.id = `${id}-title`;
       description.id = `${id}-description`;
@@ -2789,6 +3026,8 @@
 
     appendParcelResultCard(content, "ข้อมูลพื้นที่แปลง", [
       { label: "ชื่อแปลง", value: analysis.name || parcelState.name },
+      { label: "เจ้าของแปลง", value: window.MapUserProfile.ownerName(parcelState.savedParcel || parcelState) },
+      { label: "การใช้น้ำในแปลง", value: window.MapParcelWater.format(parcelState.savedParcel || parcelState) },
       { label: "พื้นที่", value: parcel.areaSquareMeters, formatter: formatters.formatThaiLandArea },
       { label: "พื้นที่ตารางเมตร", value: parcel.areaSquareMeters, formatter: formatters.formatAreaSqm },
       { label: "พิกัดแปลง", value: analysis.representativePoint, renderer: createCoordinateMapLink },
@@ -2802,32 +3041,7 @@
       loading: parcelState.photosLoading, parcelId: parcelState.id,
     }));
 
-    const riceSection = createParcelCropSection(
-      TEXT.riceSuitabilityTitle,
-      analysis.riceLandSuitability,
-      TEXT.parcelNoRiceCoverage,
-    );
-    riceSection.classList.add("parcel-result-card");
-    const maizeSection = createParcelCropSection(
-      TEXT.maizeSuitabilityTitle,
-      analysis.maizeLandSuitability,
-      TEXT.parcelNoMaizeCoverage,
-    );
-    maizeSection.classList.add("parcel-result-card");
-
-    const riceSourceLine = createSuitabilitySourceLine([
-      { title: "ข้าว", sourceName: analysis.riceLandSuitability?.sourceName },
-    ]);
-    const maizeSourceLine = createSuitabilitySourceLine([
-      { title: "ข้าวโพด", sourceName: analysis.maizeLandSuitability?.sourceName },
-    ]);
-    if (getSortedSuitabilityItems(analysis.riceLandSuitability).length && riceSourceLine) {
-      riceSection.appendChild(riceSourceLine);
-    }
-    if (getSortedSuitabilityItems(analysis.maizeLandSuitability).length && maizeSourceLine) {
-      maizeSection.appendChild(maizeSourceLine);
-    }
-    content.append(riceSection, maizeSection);
+    content.appendChild(createCombinedSuitabilityCard(analysis, true));
 
     const parcelHazardSection = renderParcelHistoricalHazardsSection(analysis.historicalHazards);
     if (parcelHazardSection) {
@@ -2867,17 +3081,32 @@
       content.appendChild(createElement("p", "result-message", message));
     }
 
-    appendParcelResultCard(content, "ข้อมูลแปลง", [
+    appendParcelResultCard(content, "ข้อมูลเจ้าของแปลง", [
+      { label: "เจ้าของแปลง", value: window.MapUserProfile.ownerName(parcel || {}) },
+    ]);
+    appendParcelResultCard(content, "ข้อมูลแปลงและการเพาะปลูก", [
       { label: "ชื่อแปลง", value: parcel?.parcelName || parcel?.parcelCode },
       { label: "รหัสแปลง", value: parcel?.parcelCode },
       { label: "ชนิดพืช", value: parcel?.cropType, formatter: formatters.getCropTypeLabel },
       { label: "พันธุ์", value: parcel?.riceVariety },
       { label: "วันที่ปลูก", value: parcel?.plantingDate, formatter: formatters.formatThaiDateOnly },
-      { label: "หมายเหตุ", value: parcel?.note },
-      { label: "พื้นที่", value: parcel?.areaSqm, formatter: formatters.formatThaiLandArea },
-      { label: "พื้นที่ไร่", value: parcel?.areaRai, formatter: formatters.formatAreaRai },
+    ]);
+    appendParcelResultCard(content, "พื้นที่และการใช้น้ำ", [
+      { label: "พื้นที่", value: parcel?.areaSqm, renderer: (value) => {
+        const display = createElement("div", "parcel-area-display");
+        display.appendChild(createElement("span", null, formatters.formatThaiLandArea(value)));
+        if (parcel?.areaRai != null && Number.isFinite(Number(parcel.areaRai))) {
+          display.appendChild(createElement("small", "parcel-area-secondary", `(${formatters.formatAreaRai(parcel.areaRai)})`));
+        }
+        return display;
+      } },
       { label: "พิกัดแปลง", value: parcel?.representativePoint,
         renderer: (point) => createCoordinateMapLink(point, parcel?.parcelName) },
+      { label: "การใช้น้ำในแปลง", value: parcel || {}, renderer: (value) =>
+        createElement("span", "parcel-water-values", window.MapParcelWater.format(value)) },
+    ]);
+    appendParcelResultCard(content, "ข้อมูลการบันทึก", [
+      { label: "หมายเหตุ", value: parcel?.note },
       { label: "วันที่สร้าง", value: parcel?.createdAt, formatter: formatters.formatThaiDateTime },
       { label: "อัปเดตล่าสุด", value: parcel?.updatedAt, formatter: formatters.formatThaiDateTime },
     ]);
@@ -2913,6 +3142,42 @@
       },
       onAdd() {
         const container = createElement("div", "parcel-draw-control leaflet-bar");
+        const menuToggle = createElement("button", "parcel-menu-toggle", "แปลง ▾");
+        const renderMenuToggle = (expanded) => {
+          uiIcons.setLabel(menuToggle, "table-cells-large", "แปลง");
+          const chevron = uiIcons.create(expanded ? "chevron-up" : "chevron-down", { className: "parcel-menu-chevron" });
+          menuToggle.appendChild(chevron);
+        };
+        renderMenuToggle(false);
+        menuToggle.type = "button";
+        menuToggle.setAttribute("aria-expanded", "false");
+        menuToggle.setAttribute("aria-controls", "parcel-draw-menu");
+        const parcelMenu = createElement("div", "parcel-draw-menu");
+        parcelMenu.id = "parcel-draw-menu";
+        parcelMenu.hidden = true;
+        parcelMenu.setAttribute("role", "group");
+        parcelMenu.setAttribute("aria-label", "เมนูแปลง");
+        const closeParcelMenu = () => {
+          parcelMenu.hidden = true;
+          menuToggle.setAttribute("aria-expanded", "false");
+          renderMenuToggle(false);
+        };
+        menuToggle.addEventListener("click", () => {
+          if (!parcelMenu.hidden) return closeParcelMenu();
+          parcelMenu.hidden = false;
+          menuToggle.setAttribute("aria-expanded", "true");
+          renderMenuToggle(true);
+        });
+        document.addEventListener("pointerdown", (event) => {
+          if (!parcelMenu.hidden && !container.contains(event.target)) closeParcelMenu();
+        }, true);
+        container.addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && !parcelMenu.hidden) {
+            closeParcelMenu();
+            menuToggle.focus();
+            event.stopPropagation();
+          }
+        });
         const drawButton = createElement("button", "panel-button parcel-draw-button", TEXT.drawParcel);
         uiIcons.setActionLabel(drawButton, TEXT.drawParcel);
         drawButton.type = "button";
@@ -2972,6 +3237,17 @@
         );
         parcelPanel.append(parcelHeader, parcelList, parcelNote);
 
+        const desktopDrawTools = createElement("div", "desktop-parcel-draw-tools");
+        desktopDrawTools.hidden = true;
+        desktopDrawTools.setAttribute("role", "group");
+        desktopDrawTools.setAttribute("aria-label", "เครื่องมือวาดแปลงบนคอมพิวเตอร์");
+        const desktopDrawCancel = createElement("button", "panel-button secondary desktop-parcel-draw-cancel");
+        desktopDrawCancel.type = "button";
+        uiIcons.setLabel(desktopDrawCancel, "close", "ยกเลิกการวาด");
+        desktopDrawCancel.addEventListener("click", () => (handlers.onCancelDraw || handlers.onDraw)?.());
+        desktopDrawTools.append(desktopDrawCancel, createElement("p", "desktop-parcel-draw-instruction",
+          "คลิกเพิ่มอย่างน้อย 4 จุด แล้วคลิกจุดแรกเพื่อปิดแปลง"));
+
         const mobileDrawHud = createElement("div", "mobile-parcel-draw-hud");
         mobileDrawHud.id = "mobile-parcel-draw-hud";
         mobileDrawHud.hidden = true;
@@ -2985,13 +3261,46 @@
         mobileDrawHint.setAttribute("aria-live", "polite");
         const mobileDrawReticle = createElement("div", "mobile-parcel-draw-reticle");
         mobileDrawReticle.setAttribute("aria-hidden", "true");
+        const mobileDrawDistance = createElement("p", "mobile-parcel-draw-distance");
+        mobileDrawDistance.hidden = true;
+        const mobileDrawHelpButton = createElement("button", "mobile-parcel-draw-help", "?");
+        mobileDrawHelpButton.type = "button";
+        mobileDrawHelpButton.setAttribute("aria-label", "วิธีวาดแปลง");
+        const mobileDrawHelp = createElement("dialog", "parcel-draw-help-dialog");
+        mobileDrawHelp.setAttribute("aria-labelledby", "parcel-draw-help-title");
+        const helpTitle = createElement("h2", null, "วิธีวาดแปลง");
+        helpTitle.id = "parcel-draw-help-title";
+        const helpSteps = createElement("ol");
+        ["เลื่อนแผนที่ให้เป้ากลางจอตรงมุมแปลง แล้วกดเพิ่มจุด",
+          "เพิ่มตามขอบแปลงอย่างน้อย 4 จุดไม่ซ้ำ กดย้อนจุดเพื่อแก้จุดล่าสุดได้",
+          "ดูพื้นที่ด้านบน ระยะตามขอบ และระยะจากจุดล่าสุดถึงเป้า",
+          "กดปักหมุดเพื่อวางหมุดพร้อมละติจูด–ลองจิจูดที่เป้าขณะนั้น หมุดจะค้างที่เดิม กดซ้ำเพื่อซ่อน",
+          "เลื่อนใกล้จุดแรกแล้วปล่อยนิ้วเพื่อช่วยจับจุดได้ เมื่อมีอย่างน้อย 4 จุดไม่ซ้ำจึงกดเสร็จสิ้นได้",
+          "หลังจบการวาดจะมีหมุดพิกัดตัวแทนแปลง จากนั้นกรอกรายละเอียดและวิเคราะห์ตามขั้นตอนเดิม",
+        ].forEach((text) => helpSteps.appendChild(createElement("li", null, text)));
+        const helpClose = createElement("button", "panel-button", "วาดต่อ");
+        helpClose.type = "button";
+        helpClose.addEventListener("click", () => mobileDrawHelp.close());
+        mobileDrawHelp.append(helpTitle, helpSteps, helpClose);
+        mobileDrawHelpButton.addEventListener("click", () => mobileDrawHelp.showModal());
+        mobileDrawHelp.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") event.stopPropagation();
+        });
+        const mobileDrawCoordinateButton = createElement("button", "mobile-parcel-draw-coordinate");
+        mobileDrawCoordinateButton.appendChild(uiIcons.create("location-dot"));
+        mobileDrawCoordinateButton.title = "ปักหมุด / ซ่อนหมุด";
+        mobileDrawCoordinateButton.type = "button";
+        mobileDrawCoordinateButton.setAttribute("aria-pressed", "false");
+        mobileDrawCoordinateButton.setAttribute("aria-label", "ปักหมุดพิกัด ณ ตำแหน่งเป้า หรือซ่อนหมุดเดิม");
+        mobileDrawCoordinateButton.addEventListener("click", () => handlers.onToggleDrawingCoordinate?.());
 
         const mobileDrawCancelButton = createElement(
           "button",
           "mobile-parcel-draw-cancel",
           "ยกเลิกการวาด",
         );
-        uiIcons.setActionLabel(mobileDrawCancelButton, "ยกเลิกการวาด");
+        uiIcons.setLabel(mobileDrawCancelButton, "cancel", "ยกเลิก");
+        mobileDrawCancelButton.setAttribute("aria-label", "ยกเลิกการวาด");
         mobileDrawCancelButton.type = "button";
 
         const mobileDrawActions = createElement("div", "mobile-parcel-draw-actions");
@@ -3026,6 +3335,10 @@
         mobileDrawHud.append(
           mobileDrawHint,
           mobileDrawReticle,
+          mobileDrawDistance,
+          mobileDrawHelpButton,
+          mobileDrawCoordinateButton,
+          mobileDrawHelp,
           mobileDrawCancelButton,
           mobileDrawActions,
         );
@@ -3035,10 +3348,14 @@
         L.DomEvent.disableClickPropagation(parcelPanel);
         L.DomEvent.disableScrollPropagation(parcelPanel);
 
-        drawButton.addEventListener("click", handlers.onDraw);
+        drawButton.addEventListener("click", () => {
+          closeParcelMenu();
+          handlers.onDraw();
+        });
         saveButton.addEventListener("click", handlers.onSaveEdit);
         cancelButton.addEventListener("click", handlers.onCancelEdit);
         savedParcelButton.addEventListener("click", () => {
+          closeParcelMenu();
           closeTemporaryParcelPanel();
           handlers.onOpenSavedParcels?.();
         });
@@ -3058,11 +3375,17 @@
           mobileDrawCancelButton.addEventListener("click", cancelDrawHandler);
         }
 
-        container.append(drawButton, saveButton, cancelButton, savedParcelButton, parcelPanel);
+        parcelMenu.append(drawButton, savedParcelButton);
+        container.append(menuToggle, parcelMenu, saveButton, cancelButton, parcelPanel);
         document.body.appendChild(temporaryParcelButton);
         document.body.appendChild(mobileDrawHud);
+        document.body.appendChild(desktopDrawTools);
+        parcelControlState.desktopDrawTools = desktopDrawTools;
 
         parcelControlState.drawButton = drawButton;
+        parcelControlState.menuToggle = menuToggle;
+        parcelControlState.closeMenu = closeParcelMenu;
+        parcelControlState.controlContainer = container;
         parcelControlState.saveButton = saveButton;
         parcelControlState.cancelButton = cancelButton;
         parcelControlState.savedParcelButton = savedParcelButton;
@@ -3075,6 +3398,10 @@
         parcelControlState.mobileDrawAddButton = mobileDrawAddButton;
         parcelControlState.mobileDrawFinishButton = mobileDrawFinishButton;
         parcelControlState.mobileDrawCancelButton = mobileDrawCancelButton;
+        parcelControlState.mobileDrawHelp = mobileDrawHelp;
+        parcelControlState.mobileDrawCoordinateButton = mobileDrawCoordinateButton;
+        parcelControlState.mobileDrawReticle = mobileDrawReticle;
+        parcelControlState.mobileDrawDistance = mobileDrawDistance;
         updateParcelButtonVisibility();
 
         return container;
@@ -3101,6 +3428,11 @@
     const cancelText = options?.cancelText || TEXT.cancelEdit;
 
     parcelControlState.hideParcelButtons = hideParcelList;
+    if (parcelControlState.menuToggle) {
+      parcelControlState.menuToggle.hidden = isEditing || hideDraw || (isDrawing && isMobileLayout());
+      parcelControlState.controlContainer.classList.toggle("is-editing", isEditing);
+      if (isEditing || isDrawing || hideDraw) parcelControlState.closeMenu();
+    }
 
     if (parcelControlState.drawButton) {
       parcelControlState.drawButton.hidden = hideDraw || (isDrawing && isMobileLayout());
@@ -3122,21 +3454,23 @@
       parcelControlState.cancelButton.disabled = !isEditing || isSaving;
       uiIcons.setActionLabel(parcelControlState.cancelButton, cancelText, "cancel");
     }
+    if (parcelControlState.desktopDrawTools) {
+      parcelControlState.desktopDrawTools.hidden = !isDrawing || isMobileLayout();
+    }
     if (parcelControlState.mobileDrawHud) {
       parcelControlState.mobileDrawHud.hidden = !isDrawing || !isMobileLayout();
+    }
+    if (!isDrawing && parcelControlState.mobileDrawHelp?.open) parcelControlState.mobileDrawHelp.close();
+    if (parcelControlState.mobileDrawCoordinateButton) {
+      parcelControlState.mobileDrawCoordinateButton.setAttribute("aria-pressed", String(Boolean(options?.drawingCoordinateVisible)));
     }
     if (parcelControlState.mobileDrawHint) {
       const countText = drawingVertexCount > 0
         ? `${drawingVertexCount} จุด`
         : "ยังไม่มีจุด";
-      const areaText = drawingAreaRai === null || drawingVertexCount < 3
-        ? ""
-        : ` · ประมาณ ${drawingAreaRai.toLocaleString("th-TH", {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2,
-          })} ไร่`;
+      const areaText = formatters.formatThaiLandArea((drawingAreaRai || 0) * 1600);
       parcelControlState.mobileDrawHint.textContent =
-        `เลื่อนแผนที่ให้เป้าตรงขอบแปลง · ${countText}${areaText}`;
+        `${areaText} · ${countText}`;
     }
     if (parcelControlState.mobileDrawUndoButton) {
       parcelControlState.mobileDrawUndoButton.disabled = drawingVertexCount === 0;
@@ -3145,16 +3479,25 @@
       parcelControlState.mobileDrawAddButton.disabled = !isDrawing;
     }
     if (parcelControlState.mobileDrawFinishButton) {
-      parcelControlState.mobileDrawFinishButton.disabled = drawingVertexCount < 3;
+      parcelControlState.mobileDrawFinishButton.disabled = drawingVertexCount < 4;
     }
     if (isDrawing) {
       closeMobileLayerDrawer();
     }
     setBodyClass("mobile-parcel-drawing", isDrawing && isMobileLayout());
+    setBodyClass("desktop-parcel-drawing", isDrawing && !isMobileLayout());
     updateParcelButtonVisibility();
   }
 
   return (window.MapUi = {
+    setDrawingPreview({ distance, snapped }) {
+      parcelControlState.mobileDrawReticle?.classList.toggle("is-snapped", Boolean(snapped));
+      if (parcelControlState.mobileDrawDistance) {
+        parcelControlState.mobileDrawDistance.hidden = !Number.isFinite(distance);
+        parcelControlState.mobileDrawDistance.textContent = Number.isFinite(distance)
+          ? `${distance.toLocaleString("th-TH", { maximumFractionDigits: 2 })} ม.` : "";
+      }
+    },
     addLayerControl: function (map, baseLayers, overlayLayers) {
       const layerControlBaseLayers = {
         GoogleSatellite: baseLayers.googleSatellite,
@@ -3203,6 +3546,7 @@
     setupLocationPanel,
     setConfirmEnabled,
     setLocationActionsEnabled,
+    clearPointSelectionDisplay,
     setLineSummaryButtonState,
     setLineSummaryHandler,
     showLineSummaryStatus,
@@ -3216,6 +3560,7 @@
     },
     renderTemporaryParcelList,
     promptParcelName,
+    createParcelSaveProgress,
     confirmAction,
     showGpsLoading,
     showGpsReady,

@@ -12,6 +12,8 @@
     const [year, month, day] = date.split("-").map(Number);
     return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year + 543}`;
   };
+  const shortDayFormatter = new Intl.DateTimeFormat("th-TH", { day:"numeric", month:"short", timeZone:"Asia/Bangkok" });
+  const shortDay = date => shortDayFormatter.format(new Date(`${date}T12:00:00+07:00`));
   const GEOMETRY_ZOOM = 14;
   const el = (id) => document.getElementById(id);
   const number = (value) => new Intl.NumberFormat("th-TH").format(value);
@@ -320,6 +322,8 @@
     root.appendChild(title);
     const details = document.createElement("dl");
     for (const [label, value] of [
+      ["เจ้าของแปลง", parcel.landownerFirstName || "ยังไม่ระบุ"],
+      ["การใช้น้ำในแปลง", window.MapParcelWater.format(parcel)],
       ["พืช", cropDisplay(parcel.crop).label], ["พันธุ์", parcel.variety],
       ["วันที่ปลูก", thaiPlantingDate(parcel.plantingDate)], ["พื้นที่", `${number(parcel.areaRai)} ไร่`],
       ["ตำบล", parcel.tambonName],
@@ -441,7 +445,7 @@
     el("today-value").textContent = `${number(s.today)} แปลง`;
     el("difference-value").textContent = `${s.difference > 0 ? "+" : ""}${number(s.difference)} แปลง`;
     el("difference-detail").textContent = s.percentChange === null
-      ? "จากเมื่อวาน" : `${s.percentChange > 0 ? "+" : ""}${number(s.percentChange)}% จากเมื่อวาน`;
+      ? "เมื่อวานไม่มีการบันทึก" : `${s.percentChange > 0 ? "+" : ""}${number(s.percentChange)}% จากเมื่อวาน`;
     el("crop-loading").hidden = true;
     el("daily-loading").hidden = true;
     el("crop-total").textContent = `${number(s.total)} แปลง`;
@@ -481,7 +485,7 @@
     if (state.dailyChart) state.dailyChart.destroy();
     state.dailyChart = new window.Chart(el("daily-chart"), {
       type: "bar",
-      data: { labels: data.daily.map((d) => d.date.slice(5)), datasets: ["rice", "maize"].map((name, index) => ({
+      data: { labels: data.daily.map((d) => shortDay(d.date)), datasets: ["rice", "maize"].map((name, index) => ({
         label: cropDisplay(name).label,
         data: data.daily.map((day) => (day.crops || []).find((crop) => crop.name === name)?.count || 0),
         backgroundColor: cropColor(name, index), borderRadius: 3, maxBarThickness: 24,

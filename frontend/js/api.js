@@ -3,6 +3,8 @@
   const PARCEL_ID_PATTERN =
     /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
   const AUTH_REQUIRED_MESSAGE = "กรุณาเปิดระบบผ่าน LINE ใหม่อีกครั้ง";
+  // Memory-only capability: never returned or stored with a queued payload.
+  const OUTBOX_AUTH = Symbol("outboxAuth");
   const UPLOAD_STAGES = new Set(["REQUEST_RECEIVED", "AUTH_VERIFIED", "MULTIPART_PARSED",
     "PARCEL_LOOKUP", "PARCEL_VERIFIED", "IMAGE_VALIDATION", "IMAGE_PROCESSED",
     "SHEET_CHECK", "DRIVE_UPLOAD", "SHEET_UPDATE", "UPLOAD_COMPLETE"]);
@@ -54,6 +56,18 @@
         : `API request failed: ${response.status}`;
     const requestError = new Error(message);
     requestError.statusCode = response.status;
+    if (typeof body?.code === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(body.code)) {
+      requestError.code = body.code;
+    }
+    if (response.status === 429 || response.status === 503) {
+      try {
+        const value = response.headers?.get("Retry-After")?.trim();
+        const delay = /^\d+$/.test(value || "") ? Number(value) * 1000 :
+          /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value || "")
+            ? Math.max(0, Date.parse(value) - Date.now()) : NaN;
+        if (Number.isSafeInteger(delay) && delay >= 0) requestError.retryAfterMs = delay;
+      } catch (_) { /* An optional header cannot break error handling. */ }
+    }
     requestError.retryable = body?.retryable === true;
     requestError.ambiguous = body?.ambiguous === true;
     requestError.photoSetCommitted = body?.outcome === "PHOTO_SET_COMMITTED_METADATA_PENDING";
@@ -61,7 +75,25 @@
   }
 
   async function getJson(path, options) {
-    const response = await fetch(buildUrl(path), options);
+    let requestOptions = options;
+    if (options?.[OUTBOX_AUTH]) {
+      requestOptions = { ...options };
+      delete requestOptions[OUTBOX_AUTH];
+    }
+    const url = buildUrl(path);
+    let response;
+    try { response = await fetch(url, requestOptions); }
+    catch (error) {
+      // Only private queued-session requests classify rejection at the Fetch boundary.
+      // Auth acquisition, URL construction and profile parsing errors stay fail-closed.
+      if (options?.[OUTBOX_AUTH] && ["TypeError", "AbortError"].includes(error?.name)) {
+        const transportError = new Error("Queued request transport unavailable");
+        transportError.code = "OUTBOX_NETWORK_ERROR";
+        transportError.retryable = true;
+        throw transportError;
+      }
+      throw error;
+    }
     const body = await parseJsonSafely(response);
 
     if (!response.ok) {
@@ -137,6 +169,13 @@
     return value;
   }
 
+  function assertClientRequestId(value) {
+    if (typeof value !== "string" || !PARCEL_ID_PATTERN.test(value)) {
+      throw new TypeError("clientRequestId is invalid");
+    }
+    return value;
+  }
+
   function normalizeString(value) {
     if (value === null || value === undefined) {
       return undefined;
@@ -155,6 +194,9 @@
   function createParcelBody(payload) {
     const source = payload && typeof payload === "object" ? payload : {};
     const body = {};
+    if (Object.prototype.hasOwnProperty.call(source, "clientRequestId")) {
+      body.clientRequestId = assertClientRequestId(source.clientRequestId);
+    }
     const parcelName = normalizeString(source.parcelName);
     const cropType = normalizeString(source.cropType);
     const riceVariety = normalizeString(source.riceVariety);
@@ -176,6 +218,13 @@
     }
     if (note) {
       body.note = note;
+    }
+    ["recorderRole", "landownerFirstName", "landownerLastName"].forEach(key => {
+      if (Object.prototype.hasOwnProperty.call(source, key)) body[key] = normalizeString(source[key]);
+    });
+    if (Object.prototype.hasOwnProperty.call(source, "waterSources")) {
+      body.waterSources = source.waterSources;
+      body.waterSourceOther = source.waterSourceOther ?? null;
     }
     if (geometry) {
       body.geometry = geometry;
@@ -205,6 +254,14 @@
       }
     }
 
+    ["recorderRole", "landownerFirstName", "landownerLastName"].forEach(key => {
+      if (Object.prototype.hasOwnProperty.call(source, key)) body[key] = normalizeString(source[key]);
+    });
+    if (Object.prototype.hasOwnProperty.call(source, "waterSources")) {
+      body.waterSources = source.waterSources;
+      body.waterSourceOther = source.waterSourceOther ?? null;
+    }
+
     return body;
   }
 
@@ -218,17 +275,28 @@
       throw error;
     }
 
-    return window.MapLiffMode.getCurrentIdToken();
+    const token = await window.MapLiffMode.getCurrentIdToken();
+    if (typeof token !== "string" || !token.trim()) {
+      const error = new Error(AUTH_REQUIRED_MESSAGE);
+      error.statusCode = 401;
+      throw error;
+    }
+    return token;
+  }
+
+  async function getAuthorization(options) {
+    return options?.[OUTBOX_AUTH] || `Bearer ${await getCurrentLiffIdToken()}`;
   }
 
   async function sendAuthenticatedParcelJson(path, body, method, options) {
-    const idToken = await getCurrentLiffIdToken();
+    const authorization = await getAuthorization(options);
     const requestOptions = {
       ...options,
       method,
       headers: {
-        Authorization: `Bearer ${idToken}`,
+        Authorization: authorization,
         ...(options && options.headers ? options.headers : {}),
+        ...(options?.[OUTBOX_AUTH] ? { Authorization: authorization } : {}),
       },
     };
 
@@ -244,6 +312,40 @@
   }
 
   window.MapApi = {
+    createOutboxSession: async function () {
+      const authorization = `Bearer ${await getCurrentLiffIdToken()}`;
+      const boundOptions = options => {
+        // Normalize every HeadersInit form and remove auth case-insensitively.
+        // Canonicalize the shared JSON default as well, so helpers replace it
+        // rather than adding a second case-variant that Fetch would combine.
+        const headers = new Headers(options?.headers);
+        headers.delete("authorization");
+        const contentType = headers.get("content-type");
+        headers.delete("content-type");
+        return { ...options,
+          headers: { ...Object.fromEntries(headers),
+            ...(contentType !== null ? { "Content-Type": contentType } : {}),
+            Authorization: authorization },
+          [OUTBOX_AUTH]: authorization };
+      };
+      const result = await sendAuthenticatedParcelJson("/parcels/profile", undefined, "GET",
+        boundOptions({ cache: "no-store" }));
+      const profile = result?.profile;
+      if (!profile || typeof profile.userId !== "string" || !PARCEL_ID_PATTERN.test(profile.userId) ||
+          typeof profile.complete !== "boolean") {
+        const error = new Error(AUTH_REQUIRED_MESSAGE);
+        error.statusCode = 401;
+        throw error;
+      }
+      const api = Object.freeze({
+        analyzePolygonArea: (payload, options) => window.MapApi.analyzePolygonArea(payload, boundOptions(options)),
+        createParcel: (payload, options) => window.MapApi.createParcel(payload, boundOptions(options)),
+        getParcelCreateRequest: (key, options) => window.MapApi.getParcelCreateRequest(key, boundOptions(options)),
+        getMyParcel: (id, options) => window.MapApi.getMyParcel(id, boundOptions(options)),
+        uploadParcelImage: (id, file, photoId, options) => window.MapApi.uploadParcelImage(id, file, photoId, boundOptions(options)),
+      });
+      return Object.freeze({ userId: profile.userId, complete: profile.complete, api });
+    },
     getJson,
     buildUrl,
     createParcelBody,
@@ -283,6 +385,16 @@
         options,
       );
     },
+    getParcelCreateRequest: function (clientRequestId, options) {
+      return sendAuthenticatedParcelJson(
+        `/parcels/create-requests/${encodeURIComponent(assertClientRequestId(clientRequestId))}`,
+        undefined, "GET", { ...options, cache: "no-store" });
+    },
+    getParcelNameSuggestion: function (options) {
+      return sendAuthenticatedParcelJson("/parcels/name-suggestion", undefined, "GET", {
+        ...options, cache: "no-store",
+      });
+    },
     beginSavedPhotoEdit: function (parcelId, payload) {
       return sendAuthenticatedParcelJson(
         `/parcels/${encodeURIComponent(assertParcelId(parcelId))}/photo-edits`, payload, "POST");
@@ -298,7 +410,7 @@
         {}, "POST");
     },
     uploadParcelImage: async function (parcelId, file, clientPhotoId, options = {}) {
-      const idToken = await getCurrentLiffIdToken();
+      const authorization = await getAuthorization(options);
       const body = new FormData();
       body.append("image", file);
       body.append("clientPhotoId", clientPhotoId);
@@ -312,7 +424,7 @@
           : `/parcels/${encodeURIComponent(assertParcelId(parcelId))}/images`;
         const request = fetch(buildUrl(path), {
           method: "POST",
-          headers: { Authorization: `Bearer ${idToken}`, "X-Photo-Attempt": String(options.attempt || 0) },
+          headers: { Authorization: authorization, "X-Photo-Attempt": String(options.attempt || 0) },
           body,
           ...(options.signal ? { signal: options.signal } : {}),
         });
@@ -409,6 +521,9 @@
         }
       }
     },
+    getUserProfile: function () { return sendAuthenticatedParcelJson("/parcels/profile", undefined, "GET"); },
+    saveUserProfile: function (value) { return sendAuthenticatedParcelJson("/parcels/profile", value, "PUT"); },
+    getNearbyOutlines: function (bbox, options) { return sendAuthenticatedParcelJson(`/parcels/nearby-outlines?bbox=${encodeURIComponent(bbox)}`, undefined, "GET", options); },
     listMyParcels: function (options) {
       return sendAuthenticatedParcelJson("/parcels/mine", undefined, "GET", options);
     },

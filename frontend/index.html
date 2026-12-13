@@ -4,7 +4,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Map Phayao</title>
+    <title>FarmTech</title>
 
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap" />
 
@@ -20,7 +20,8 @@
     />
     <link rel="stylesheet" href="vendor/fontawesome/css/fontawesome.min.css?v=20260823-tailwind-ui" />
     <link rel="stylesheet" href="vendor/fontawesome/css/solid.min.css?v=20260823-tailwind-ui" />
-    <link rel="stylesheet" href="css/map.css?v=20260823-layer-touch-fix" />
+    <link rel="stylesheet" href="vendor/sweetalert2/sweetalert2.min.css?v=11.26.25" />
+    <link rel="stylesheet" href="css/map.css?v=20261115-outbox-ui" />
     <link rel="stylesheet" href="css/ui.generated.css?v=20260823-tailwind-ui-v2" />
 
     <script
@@ -36,17 +37,28 @@
     <script src="js/config.js?v=20261014-flood-raster-popup-flag" defer></script>
     <script src="liff/liff-config.js?v=20260718-netlify-frontend" defer></script>
     <script src="js/point-state.js?v=20260716-line-summary-cleanup" defer></script>
-    <script src="js/api.js?v=20261013-flood-raster-point" defer></script>
+    <script src="js/api.js?v=20261115-outbox-ui" defer></script>
     <script src="js/formatters.js?v=20260716-my-parcels-display-fix" defer></script>
     <script src="js/ui-icons.js?v=20260823-tailwind-ui" defer></script>
     <script src="js/layers.js?v=20261014-flood-raster-popup-flag" defer></script>
-    <script src="js/ui.js?v=20260823-tailwind-ui" defer></script>
+    <script src="js/drawing-tools.js?v=20261113-drawing-tools" defer></script>
+    <script src="js/crop-varieties.js?v=20261113-parcel-details" defer></script>
+    <script src="js/parcel-water.js?v=20261114-form-close" defer></script>
+    <script src="vendor/sweetalert2/sweetalert2.min.js?v=11.26.25" defer></script>
+    <script src="js/user-profile.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/shared-outlines.js?v=20261114-form-close" defer></script>
+    <script src="js/ui.js?v=20261115-outbox-ui" defer></script>
     <script src="js/liff-mode.js?v=20260716-liff-external-login" defer></script>
-    <script src="js/parcel-state.js?v=20260716-liff-my-parcels" defer></script>
-    <script src="js/saved-photo-edit.js?v=20260927-saved-photo-edit" defer></script>
-    <script src="js/parcel-management.js?v=20260823-tailwind-ui" defer></script>
-    <script src="js/parcel-photo-processing.js?v=20260925-upload-speed" defer></script>
-    <script src="js/map.js?v=20260823-mobile-side-drawer-v2" defer></script>
+    <script src="js/parcel-state.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-store.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-sync.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/saved-photo-edit.js?v=20261114-form-close" defer></script>
+    <script src="js/parcel-management.js?v=20261114-form-close" defer></script>
+    <script src="js/parcel-photo-processing.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-worker.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-actions.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-ui.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/map.js?v=20261115-outbox-ui" defer></script>
   </head>
   <body>
     <div id="map"></div>

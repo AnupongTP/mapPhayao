@@ -5,6 +5,7 @@ const areaAnalysisService = require("../services/areaAnalysisService");
 const parcelImageService = require("../services/parcelImageService");
 const parcelPhotoEditService = require("../services/parcelPhotoEditService");
 const parcelMirrorService = require("../services/parcelMirrorService");
+const createRequests = require("../services/parcelCreateRequestService");
 const createHttpError = require("../utils/httpError");
 const { performance } = require("node:perf_hooks");
 const { logGoogleFailure, tagGoogleError } = require("../utils/googleError");
@@ -32,7 +33,8 @@ async function resolveAppUser(req) {
 
 async function syncParcelMirror(req, parcelId, operation, appUser, lockedDatabase) {
   const google = req.googleIntegration;
-  if (!google?.enabled) return;
+  if (!google?.enabled) return false;
+  let completed = false;
   await parcelMirrorService.bestEffortMirror("parcel", operation, { parcelId }, async () => {
     const user = appUser || await resolveAppUser(req);
     const mirror = async (database) => {
@@ -47,7 +49,9 @@ async function syncParcelMirror(req, parcelId, operation, appUser, lockedDatabas
     } else {
       await mirror();
     }
+    completed = true;
   });
+  return completed;
 }
 
 function handleParcelError(error, next, parcelId) {
@@ -60,18 +64,52 @@ function handleParcelError(error, next, parcelId) {
 }
 
 async function createParcel(req, res, next) {
+  res.set("Cache-Control", "no-store");
   try {
+    let replayed = false;
     const parcel = await parcelService.createParcel(req.body || {}, {
       lineUserId: getLineUserId(req),
+      onReplay: () => { replayed = true; },
     });
-    await syncParcelMirror(req, parcel.id, "create");
-    return res.status(201).json({
+    let mirrorPending;
+    if (req.body?.clientRequestId) {
+      // Resolve before holding a pool connection: resolving via shared db.query
+      // from inside the lock can deadlock when every pool client is occupied.
+      const appUser = req.googleIntegration?.enabled ? await resolveAppUser(req) : undefined;
+      mirrorPending = true;
+      await parcelService.withParcelMutationLock(parcel.id, async client => {
+        if (await createRequests.isMirrorComplete(parcel.id, req.body.clientRequestId, client)) {
+          mirrorPending = false;
+          return;
+        }
+        if (await syncParcelMirror(req, parcel.id, "create", appUser, client)) {
+          await createRequests.markMirrorComplete(parcel.id, req.body.clientRequestId, client);
+          mirrorPending = false;
+        }
+      });
+    } else {
+      await syncParcelMirror(req, parcel.id, "create");
+    }
+    return res.status(replayed ? 200 : 201).json({
       success: true,
       parcel,
+      ...(mirrorPending === undefined ? {} : { mirrorPending }),
     });
   } catch (error) {
     return handleParcelError(error, next);
   }
+}
+
+async function getCreateRequest(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const key = createRequests.validateClientRequestId(req.params.clientRequestId);
+    const user = await resolveAppUser(req);
+    const result = await createRequests.findOwnedCreateResult(user.id, key);
+    if (result.kind === "missing") throw createRequests.requestError(404, "CREATE_REQUEST_NOT_FOUND", "Create request not found");
+    if (result.kind === "deleted") throw createRequests.requestError(410, "CREATE_REQUEST_PARCEL_DELETED", "Created parcel was deleted");
+    return res.status(200).json({ success: true, parcel: result.parcel, mirrorPending: result.mirrorPending });
+  } catch (error) { return handleParcelError(error, next); }
 }
 
 async function getParcel(req, res, next) {
@@ -86,6 +124,43 @@ async function getParcel(req, res, next) {
   } catch (error) {
     return handleParcelError(error, next, req.params.parcelId);
   }
+}
+
+async function suggestParcelName(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const parcelName = await parcelService.suggestParcelName(getLineUserId(req));
+    return res.status(200).json({ success: true, parcelName });
+  } catch (error) {
+    return handleParcelError(error, next);
+  }
+}
+
+async function getProfile(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const user = await resolveAppUser(req);
+    res.json({ success: true, profile: await appUserService.getProfile(user.id) });
+  } catch (error) { handleParcelError(error, next); }
+}
+
+async function saveProfile(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const user = await resolveAppUser(req);
+    const profile = await appUserService.saveProfile(user.id, req.body || {});
+    await parcelMirrorService.bestEffortMirror("user", "profile-update", {}, () =>
+      parcelMirrorService.mirrorUser(user.id, req.googleIntegration));
+    res.json({ success: true, profile });
+  } catch (error) { handleParcelError(error, next); }
+}
+
+async function listNearby(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const user = await resolveAppUser(req);
+    res.json({ success: true, ...await parcelService.listNearbyOutlines(user.id, req.query.bbox) });
+  } catch (error) { handleParcelError(error, next); }
 }
 
 async function listParcels(req, res, next) {
@@ -278,6 +353,9 @@ async function analyzeParcel(req, res, next) {
 }
 
 module.exports = {
+  getCreateRequest,
+  getProfile, saveProfile, listNearby,
+  suggestParcelName,
   createParcel,
   getParcel,
   listParcels,

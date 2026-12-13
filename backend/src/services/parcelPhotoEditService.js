@@ -25,7 +25,7 @@ function safeIds(value, pattern, limit = 5) {
 }
 function safeMetadata(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
-    Object.keys(value).some((key) => !["parcelName", "cropType", "riceVariety", "plantingDate", "note"].includes(key))) {
+    Object.keys(value).some((key) => !["parcelName", "cropType", "riceVariety", "plantingDate", "note", "waterSources", "waterSourceOther", "recorderRole", "landownerFirstName", "landownerLastName"].includes(key))) {
     throw createHttpError(400, "ข้อมูลแปลงไม่ถูกต้อง");
   }
   const text = (key, max) => typeof value[key] === "string" && value[key].length <= max;
@@ -33,7 +33,21 @@ function safeMetadata(value) {
     (value.cropType !== undefined && (!text("cropType", 100) || !value.cropType.trim())) ||
     (value.riceVariety !== undefined && !text("riceVariety", 150)) ||
     (value.note !== undefined && !text("note", 5000))) throw createHttpError(400, "ข้อมูลแปลงไม่ถูกต้อง");
+  if (["recorderRole", "landownerFirstName", "landownerLastName"].some(key => Object.prototype.hasOwnProperty.call(value, key))) {
+    if (!["owner", "officer"].includes(value.recorderRole)) throw createHttpError(400, "กรุณาเลือกฐานะผู้บันทึกข้อมูล");
+    if (value.recorderRole === "officer") {
+      require("./appUserService").validateRealName(value.landownerFirstName);
+      require("./appUserService").validateRealName(value.landownerLastName);
+    }
+  }
   if (value.plantingDate !== undefined) parcelService._private.validateDate(value.plantingDate);
+  if (Object.prototype.hasOwnProperty.call(value, "waterSources")) {
+    const water = parcelService._private.validateWaterSources(value.waterSources, value.waterSourceOther);
+    return { ...value, ...water };
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "waterSourceOther")) {
+    throw createHttpError(400, "กรุณาส่งรายการแหล่งน้ำพร้อมรายละเอียด");
+  }
   return value;
 }
 

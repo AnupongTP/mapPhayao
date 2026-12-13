@@ -50,6 +50,14 @@
       error.ambiguous = true;
       throw error;
     }
+    const checkCancellation = () => {
+      if (options.signal?.aborted) {
+        const error = new Error("Photo upload cancelled");
+        error.name = "AbortError";
+        throw error;
+      }
+    };
+    checkCancellation();
     const context = { photoIndex: position, totalPhotos: total };
     onProgress(`กำลังเตรียมรูป ${position}/${total}...`, { stage: "IMAGE_PREPARING" });
     window.console?.info?.("[ParcelUpload] IMAGE_PREPARING", context);
@@ -62,9 +70,12 @@
         onProgress(`กำลังลองอัปโหลดรูป ${position}/${total} อีกครั้ง... (${attempt}/3)`);
         await wait(500 * (2 ** (attempt - 1)));
       }
+      checkCancellation();
+      await options.beforeAttempt?.(attempt);
+      checkCancellation();
       try {
-        photo.image = await window.MapApi.uploadParcelImage(parcelId, photo.uploadFile, photo.clientPhotoId,
-          { attempt, ...(options.photoEditOperationId ? { photoEditOperationId: options.photoEditOperationId } : {}),
+        const image = await (options.api || window.MapApi).uploadParcelImage(parcelId, photo.uploadFile, photo.clientPhotoId,
+          { attempt, ...(options.signal ? { signal: options.signal } : {}), ...(options.photoEditOperationId ? { photoEditOperationId: options.photoEditOperationId } : {}),
             onRequestStart: () => {
               onProgress(`กำลังอัปโหลดรูป ${position}/${total}...`, { stage: "REQUEST_STARTING" });
               window.console?.info?.("[ParcelUpload] REQUEST_STARTING", { ...context, attempt });
@@ -75,6 +86,9 @@
             },
             onDiagnostic: (diagnostic) => { photo.diagnostic = diagnostic; },
           });
+        checkCancellation();
+        options.validateResult?.(image);
+        photo.image = image;
         onProgress(`อัปโหลดรูป ${position}/${total} สำเร็จ`,
           { stage: "UPLOAD_SUCCESS", requestId: photo.diagnostic?.requestId });
         window.console?.info?.("[ParcelUpload] UPLOAD_SUCCESS", {
@@ -82,6 +96,7 @@
         });
         return photo.image;
       } catch (error) {
+        checkCancellation();
         if (error.stage === "NETWORK_NO_RESPONSE") {
           window.console?.error?.("[ParcelUpload] NETWORK_NO_RESPONSE", {
             ...context, stage: "NETWORK_NO_RESPONSE", ambiguous: true,
@@ -102,7 +117,8 @@
           });
         }
         if (error.ambiguous) photo.uploadState = "ambiguous";
-        if (!error.retryable || attempt === 3) {
+        if (error.ambiguous || !error.retryable || attempt === 3) {
+          if (attempt === 3 && error.retryable === true) error.photoBurstExhausted = true;
           onProgress(`อัปโหลดรูป ${position}/${total} ไม่สำเร็จ`, { stage: "UPLOAD_FAILED", error });
           throw error;
         }

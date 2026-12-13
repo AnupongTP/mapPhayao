@@ -16,6 +16,15 @@ const pool = new Pool({
     : false,
 });
 
+// pg removes failed idle clients before emitting this event. Handle it so a
+// disconnected idle socket cannot crash the server; never replay a query here.
+pool.on("error", (error) => {
+  const code = ["ECONNRESET", "ETIMEDOUT", "EPIPE", "57P01", "57P02", "57P03", "57P05"]
+    .includes(error?.code) ? error.code : "CONNECTION_LOST";
+  // Do not log the error/client: pg attaches connection details to the error.
+  console.error("database-pool-idle-error", { code });
+});
+
 async function checkConnection() {
   // ใช้ query เล็ก ๆ เพื่อเช็กว่า backend ติดต่อฐานข้อมูลได้จริง
   const result = await pool.query(

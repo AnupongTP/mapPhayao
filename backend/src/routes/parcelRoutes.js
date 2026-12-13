@@ -95,7 +95,12 @@ router.use((req, res, next) => {
 });
 
 router.post("/", parcelController.createParcel);
+router.get("/profile", parcelController.getProfile);
+router.put("/profile", parcelController.saveProfile);
+router.get("/nearby-outlines", parcelController.listNearby);
+router.get("/name-suggestion", parcelController.suggestParcelName);
 router.get("/mine", parcelController.listParcels);
+router.get("/create-requests/:clientRequestId", parcelController.getCreateRequest);
 router.get("/", parcelController.listParcels);
 router.post("/:parcelId/analyze", parcelController.analyzeParcel);
 router.post("/:parcelId/photo-edits", parcelController.beginPhotoEdit);
@@ -127,6 +132,9 @@ router.patch("/:parcelId", parcelController.updateParcel);
 router.delete("/:parcelId", parcelController.deleteParcel);
 
 router.use((error, req, res, next) => {
+  if (["CREATE_REQUEST_NOT_FOUND", "CREATE_REQUEST_PARCEL_DELETED", "CREATE_REQUEST_PAYLOAD_CONFLICT", "INVALID_CLIENT_REQUEST_ID"].includes(error.code)) {
+    return res.status(error.statusCode).json({ success: false, error: error.message, code: error.code });
+  }
   if (!req.uploadDiagnostic || res.headersSent) return next(error);
   const details = uploadErrorDetails(error, req.uploadDiagnostic.stage);
   logUploadTiming(req, error);

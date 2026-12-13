@@ -1,0 +1,229 @@
+(function (root) {
+  'use strict';
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  };
+  const deleted = item => item.lastSafeError === 'CREATE_REQUEST_PARCEL_DELETED';
+  const editable = item => !deleted(item) && item.state === 'needs_attention' &&
+    (item.serverParcel || !item.createDispatched || item.createDefinitivelyRejected);
+
+  async function editQueue(localId, {store, sync, getCurrentUser, userId}) {
+    const current = () => getCurrentUser()?.userId === userId;
+    if (!current() || sync.getState().activeId) return;
+    const item = await store.get(localId, userId);
+    if (!current() || !item || !editable(item) || item.leaseUntil > Date.now()) return;
+    const photos = await store.getPhotos(localId, userId);
+    if (!current() || photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state))) return;
+    const urls = [];
+    const initial = photos.map(photo => {
+      const previewUrl = URL.createObjectURL(photo.blob);
+      urls.push(previewUrl);
+      return {...photo, file:photo.blob, previewUrl};
+    });
+    let selected = [];
+    try {
+      await root.MapUi.promptParcelName({
+        title:'ตรวจสอบข้อมูลในเครื่อง', confirmText:'บันทึกข้อมูลในเครื่อง', allowPhotos:true,
+        initialValue:item.serverParcel?.parcelName || item.createPayload.parcelName || '',
+        initialDetails:{...item.createPayload, photos:initial},
+        metadataReadonly:!!item.serverParcel,
+        canRemovePhoto:photo => photo.state !== 'uploaded' && !photo.acknowledgedReference,
+        onLocalSave:async details => {
+          if (!current() || sync.getState().activeId) throw Error('บัญชีเปลี่ยนหรือรายการกำลังส่ง กรุณาเปิดใหม่');
+          const next = [];
+          selected = [...details.photos];
+          for (const photo of selected) {
+            if (initial.some(old => old.clientPhotoId === photo.clientPhotoId)) {
+              next.push({clientPhotoId:photo.clientPhotoId});
+            } else {
+              next.push({clientPhotoId:photo.clientPhotoId,
+                blob:await root.MapParcelPhotoProcessing.prepareFile(photo.file)});
+            }
+          }
+          if (!current()) throw Error('บัญชีผู้ใช้เปลี่ยนแล้ว กรุณาเปิดใหม่');
+          const changes = {photos:next};
+          if (!item.serverParcel) {
+            const {name, photos:ignored, ...metadata} = details;
+            changes.createPayload = {...item.createPayload, ...metadata, parcelName:name};
+          }
+          await store.repair(localId, userId, changes,
+            {expectedUpdatedAt:item.updatedAt, isCurrentUser:current});
+          sync.wake('repair');
+        },
+      });
+    } finally {
+      urls.forEach(url => URL.revokeObjectURL(url));
+      selected.filter(photo => !initial.includes(photo)).forEach(photo => {
+        if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl);
+      });
+    }
+  }
+
+  function mount({map, store, sync, getCurrentUser, onEditQueue,
+    subscribe = root.MapParcelOutboxActions?.onChange}) {
+    let dead = false, generation = 0, actor = null, open = false;
+    const menu = document.querySelector('.parcel-menu-toggle');
+    if (!menu) throw Error('Parcel menu required');
+    const badge = el('button', 'parcel-outbox-badge');
+    badge.type = 'button';
+    badge.hidden = true;
+    badge.setAttribute('aria-expanded', 'false');
+    menu.after(badge);
+    const backdrop = el('div', 'parcel-outbox-backdrop');
+    backdrop.hidden = true;
+    const sheet = el('section', 'parcel-outbox-sheet');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', 'รายการรอส่ง');
+    const title = el('h2', null, 'รายการรอส่ง');
+    const close = el('button', 'parcel-outbox-close panel-close panel-icon-action panel-close-icon');
+    close.setAttribute('aria-label', 'ปิดรายการรอส่ง');
+    close.title = 'ปิดรายการรอส่ง';
+    close.append(root.MapUiIcons.create('close'));
+    close.type = 'button';
+    const cards = el('div', 'parcel-outbox-cards');
+    const notice = el('p', 'parcel-outbox-notice');
+    notice.setAttribute('role', 'status');
+    sheet.append(title, close, notice, cards);
+    backdrop.append(sheet);
+    document.body.append(backdrop);
+    const outlines = root.L.layerGroup().addTo(map);
+    const current = user => !dead && getCurrentUser()?.userId === user;
+
+    function show(value) {
+      open = value;
+      backdrop.hidden = !value;
+      badge.setAttribute('aria-expanded', String(value));
+      if (value) close.focus(); else badge.focus();
+    }
+    const openSheet = () => { show(true); render(); };
+    const closeSheet = () => show(false);
+    const onKey = event => { if (event.key === 'Escape' && open) show(false); };
+    badge.addEventListener('click', openSheet);
+    close.addEventListener('click', closeSheet);
+    document.addEventListener('keydown', onKey);
+
+    async function action(item, user, kind) {
+      if (!current(user) || sync.getState().activeId) return;
+      try {
+        const latest = await store.get(item.localId, user);
+        if (!current(user) || !latest || deleted(latest)) return;
+        if (kind === 'edit') {
+          await (onEditQueue ? onEditQueue(item.localId) :
+            editQueue(item.localId, {store, sync, getCurrentUser, userId:user}));
+        } else if (kind === 'auth') {
+          await root.MapLiffMode.initialize();
+          if (!current(user)) return;
+          await root.MapUserProfile.ensure();
+          if (!current(user)) return;
+          sync.wake('reauth');
+        } else if (kind === 'reconcile') {
+          await sync.reconcile(item.localId, user);
+        } else {
+          await sync.retry(item.localId, user);
+        }
+      } catch (_) {
+        if (current(user)) notice.textContent = 'ดำเนินการไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่';
+      }
+      if (current(user)) render();
+    }
+
+    async function render() {
+      const version = ++generation, user = getCurrentUser()?.userId;
+      if (actor !== user) {
+        actor = user;
+        cards.replaceChildren();
+        outlines.clearLayers();
+        badge.hidden = true;
+        notice.textContent = '';
+      }
+      if (!user || dead) return;
+      try {
+        const rows = (await store.list(user)).filter(row =>
+          row.profileUserId === user && row.state !== 'completed');
+        const data = [];
+        for (const item of rows) {
+          const photos = await store.getPhotos(item.localId, user);
+          data.push({item, photos});
+        }
+        // An old account's delayed read must never repaint after a known switch.
+        if (version !== generation || !current(user)) return;
+        cards.replaceChildren();
+        outlines.clearLayers();
+        badge.hidden = !rows.length;
+        badge.textContent = `รอส่ง ${rows.length} แปลง`;
+        data.forEach(({item, photos}, index) => {
+          if (!item.serverParcel && item.createPayload.geometry) {
+            root.L.geoJSON(item.createPayload.geometry, {interactive:false,
+              style:{color:'#d97706', weight:3, dashArray:'7 5', fillOpacity:.08,
+                className:'parcel-outbox-pending'}}).addTo(outlines);
+          }
+          const card = el('article', 'parcel-outbox-card');
+          card.dataset.localId = item.localId;
+          card.append(el('h3', null, item.serverParcel?.parcelName ||
+            item.createPayload.parcelName || `แปลงรอส่ง ${index + 1}`));
+          if (item.serverParcel?.parcelCode) card.append(el('p', null, item.serverParcel.parcelCode));
+          const savedText = deleted(item) ? 'แปลงนี้ถูกลบแล้ว หยุดส่ง ข้อมูลและรูปภาพยังเก็บไว้ในเครื่อง' : item.serverParcel ? '✓ ข้อมูลและขอบเขตบันทึกแล้ว' :
+            item.createDispatched ? 'บันทึกไว้ในเครื่องแล้ว กำลังตรวจสอบผลการส่ง' : 'บันทึกไว้ในเครื่องแล้ว';
+          const succeeded = photos.filter(photo => photo.state === 'uploaded' && photo.acknowledgedReference).length;
+          card.append(el('p', null, savedText), el('p', null, photos.length ?
+            `รูปภาพสำเร็จ ${succeeded}/${photos.length} รูป` : 'ไม่มีรูปภาพ'));
+          const labels = {waiting_auth:'รอยืนยันตัวตน', retry_wait:'รอส่งอีกครั้ง',
+            waiting_network:'รอเครือข่าย', needs_attention:'ต้องตรวจสอบข้อมูล',
+            awaiting_confirmation:'รอตรวจสอบสถานะ'};
+          card.append(el('p', null, deleted(item) ? 'หยุดส่งรายการนี้แล้ว' : labels[item.state] || 'รอส่ง / กำลังส่ง'));
+          if (deleted(item)) { cards.append(card); return; }
+          const syncState = sync.getState();
+          const busy = !!syncState.activeId || item.leaseUntil > Date.now();
+          const add = (text, kind) => {
+            const button = el('button', null, text);
+            button.type = 'button';
+            button.disabled = busy;
+            button.addEventListener('click', () => action(item, user, kind));
+            card.append(button);
+          };
+          const ambiguous = photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state));
+          const unknownCreate = item.createDispatched && !item.serverParcel && !item.createDefinitivelyRejected;
+          if (item.state === 'waiting_auth' || ['auth', 'profile'].includes(syncState.paused)) {
+            add('ยืนยันตัวตน', 'auth');
+          } else if (item.state === 'awaiting_confirmation' || ambiguous || unknownCreate) {
+            add('ตรวจสอบสถานะ', 'reconcile');
+          } else if (editable(item)) {
+            add('ตรวจสอบข้อมูล', 'edit');
+          }
+          const safeRetry = ['retry_wait', 'waiting_network'].includes(item.state) ||
+            item.state === 'needs_attention' && item.lastSafeError?.retryable === true;
+          if (!ambiguous && !unknownCreate && safeRetry) add('ลองส่งอีกครั้ง', 'retry');
+          cards.append(card);
+        });
+      } catch (_) {
+        if (version === generation && current(user)) notice.textContent = 'อ่านคิวในเครื่องไม่ได้ กรุณาลองใหม่';
+      }
+    }
+    const onHint = () => render();
+    root.addEventListener('online', onHint);
+    document.addEventListener('visibilitychange', onHint);
+    const unsubscribe = subscribe?.(() => render());
+    function destroy() {
+      if (dead) return;
+      dead = true;
+      ++generation;
+      unsubscribe?.();
+      root.removeEventListener('online', onHint);
+      document.removeEventListener('visibilitychange', onHint);
+      document.removeEventListener('keydown', onKey);
+      badge.removeEventListener('click', openSheet);
+      close.removeEventListener('click', closeSheet);
+      outlines.clearLayers();
+      map.removeLayer(outlines);
+      badge.remove();
+      backdrop.remove();
+    }
+    render();
+    return Object.freeze({render, destroy});
+  }
+  root.MapParcelOutboxUi = Object.freeze({mount});
+})(window);

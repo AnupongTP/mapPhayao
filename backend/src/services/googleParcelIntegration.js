@@ -5,11 +5,14 @@ const { createAppsScriptDriveBridge } = require("./appsScriptDriveBridge");
 const { createServiceAccountDriveRead } = require("./serviceAccountDriveRead");
 
 const SPREADSHEET_TABS = Object.freeze({ users: "users", parcels: "parcels" });
+const USER_HEADERS = Object.freeze(["user_id", "display_name", "created_at", "updated_at", "first_name", "last_name"]);
 const PARCEL_HEADERS = Object.freeze([
   "user_id", "display_name", "parcel_code", "parcel_name", "crop", "variety",
   "planting_date", "Coordinate", "geometry", "area_m2", "area_rai",
   "Image", "LinkImage", "note", "created_at", "updated_at",
 ]);
+// Existing readers/photo operations retain A:P; business mirror writes extend to A:U.
+const PARCEL_MIRROR_HEADERS = Object.freeze([...PARCEL_HEADERS, "water_sources", "water_source_other", "recorder_role", "landowner_first_name", "landowner_last_name"]);
 
 function imageConflict() {
   const error = createHttpError(409, "ข้อมูลรูปภาพแปลงขัดแย้งกัน");
@@ -27,7 +30,7 @@ function iso(value) {
 }
 
 function userCells(user) {
-  return [user.id, user.display_name || "", iso(user.created_at), iso(user.updated_at)];
+  return [user.id, user.display_name || "", iso(user.created_at), iso(user.updated_at), user.first_name || "", user.last_name || ""];
 }
 
 function formatCoordinate(lat, lng) {
@@ -46,6 +49,11 @@ function parcelCells(parcel, images = []) {
     parcel.note || "",
     iso(parcel.created_at), iso(parcel.updated_at),
   ];
+}
+
+function parcelMirrorCells(parcel, images = []) {
+  return [...parcelCells(parcel, images), JSON.stringify(parcel.water_sources || []), parcel.water_source_other || "",
+    parcel.recorder_role || "", parcel.landowner_first_name || "", parcel.landowner_last_name || ""];
 }
 
 function imageFileId(link) {
@@ -236,19 +244,30 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
   }
   let sheetWrites = Promise.resolve();
 
-  async function assertParcelHeaders() {
+  async function assertParcelHeaders(includeWater = false) {
+    const expectedHeaders = includeWater ? PARCEL_MIRROR_HEADERS : PARCEL_HEADERS;
     let response;
     try {
       response = await atGoogleStage("sheets-header-check", () =>
-        sheets.spreadsheets.values.get({ spreadsheetId, range: "parcels!A1:P1" }));
+        sheets.spreadsheets.values.get({ spreadsheetId, range: includeWater ? "parcels!A1:U1" : "parcels!A1:P1" }));
     } catch (error) {
       error.isSheetReadFailure = true;
       throw error;
     }
     const headers = response.data.values?.[0] || [];
-    if (headers.length !== PARCEL_HEADERS.length ||
-      headers.some((header, index) => header !== PARCEL_HEADERS[index])) {
-      const error = new Error("Google parcels sheet headers do not match the expected A-P contract");
+    if (headers.length !== expectedHeaders.length ||
+      headers.some((header, index) => header !== expectedHeaders[index])) {
+      const error = new Error(`Google parcels sheet headers do not match the expected A-${includeWater ? "U" : "P"} contract`);
+      error.code = "SHEET_HEADER_MISMATCH";
+      throw tagGoogleError(error, "sheets-header-check");
+    }
+  }
+
+  async function assertUserHeaders() {
+    const response = await atGoogleStage("sheets-header-check", () => sheets.spreadsheets.values.get({ spreadsheetId, range: "users!A1:F1" }));
+    const headers = response.data.values?.[0] || [];
+    if (headers.length !== USER_HEADERS.length || headers.some((header, index) => header !== USER_HEADERS[index])) {
+      const error = new Error("Google users sheet headers do not match the expected A-F contract");
       error.code = "SHEET_HEADER_MISMATCH";
       throw tagGoogleError(error, "sheets-header-check");
     }
@@ -258,7 +277,7 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
     let response;
     try {
       response = await atGoogleStage("sheets-read", () => sheets.spreadsheets.values.get({
-        spreadsheetId, range: tab === SPREADSHEET_TABS.users ? "users!A2:D" : "parcels!A2:P",
+        spreadsheetId, range: tab === SPREADSHEET_TABS.users ? "users!A2:F" : "parcels!A2:P",
       }));
     } catch (error) {
       error.isSheetReadFailure = true;
@@ -279,16 +298,17 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
   async function upsert(tab, key, cells) {
     return atGoogleStage(tab === SPREADSHEET_TABS.users ? "sheets-upsert-user" : "sheets-upsert-parcel", () => serializeWrite(async () => {
       if (tab === SPREADSHEET_TABS.parcels) await assertParcelHeaders();
+      else await assertUserHeaders();
       const row = await findRow(tab, key);
       if (row) {
         await sheets.spreadsheets.values.update({
           spreadsheetId, range: tab === SPREADSHEET_TABS.users
-            ? `users!A${row.number}:D${row.number}` : `parcels!A${row.number}:P${row.number}`,
+            ? `users!A${row.number}:F${row.number}` : `parcels!A${row.number}:P${row.number}`,
           valueInputOption: "RAW", requestBody: { values: [cells] },
         });
       } else {
         await sheets.spreadsheets.values.append({
-          spreadsheetId, range: tab === SPREADSHEET_TABS.users ? "users!A:D" : "parcels!A:P",
+          spreadsheetId, range: tab === SPREADSHEET_TABS.users ? "users!A:F" : "parcels!A:P",
           valueInputOption: "RAW",
           insertDataOption: "INSERT_ROWS", requestBody: { values: [cells] },
         });
@@ -301,11 +321,11 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
     readProvider,
     async readDashboardRows() {
       const response = await atGoogleStage("sheets-read", () => sheets.spreadsheets.values.get({
-        spreadsheetId, range: "parcels!A1:P",
+        spreadsheetId, range: "parcels!A1:U",
       }));
       const [headers = [], ...rows] = response.data.values || [];
-      if (headers.length !== PARCEL_HEADERS.length ||
-        headers.some((header, index) => header !== PARCEL_HEADERS[index])) {
+      if (![16, 18, 21].includes(headers.length) ||
+        headers.some((header, index) => header !== PARCEL_MIRROR_HEADERS[index])) {
         throw tagGoogleError(new Error("Google parcels sheet headers do not match the expected A-P contract"),
           "sheets-header-check");
       }
@@ -317,16 +337,16 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
     upsertUser(user) { return upsert(SPREADSHEET_TABS.users, user.id, userCells(user)); },
     upsertParcel(parcel) {
       return atGoogleStage("sheets-upsert-parcel", () => serializeWrite(async () => {
-        await assertParcelHeaders();
+        await assertParcelHeaders(true);
         const row = await findRow(SPREADSHEET_TABS.parcels, parcel.parcel_code);
         if (row && row.cells[0] !== parcel.owner_user_id) throw new Error("Parcel Sheet owner mismatch");
-        const cells = parcelCells(parcel, row ? parseParcelImages(row.cells) : []);
+        const cells = parcelMirrorCells(parcel, row ? parseParcelImages(row.cells) : []);
         if (row) {
           await sheets.spreadsheets.values.update({ spreadsheetId,
-            range: `parcels!A${row.number}:P${row.number}`, valueInputOption: "RAW",
+            range: `parcels!A${row.number}:U${row.number}`, valueInputOption: "RAW",
             requestBody: { values: [cells] } });
         } else {
-          await sheets.spreadsheets.values.append({ spreadsheetId, range: "parcels!A:P",
+          await sheets.spreadsheets.values.append({ spreadsheetId, range: "parcels!A:U",
             valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody: { values: [cells] } });
         }
       }));
@@ -380,9 +400,10 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
             requestBody: { values: [[JSON.stringify(images.map((item) => item.fileName)),
               JSON.stringify(images.map((item) => item.linkImage))]] } });
         } else {
-          await sheets.spreadsheets.values.append({ spreadsheetId, range: "parcels!A:P",
+          await assertParcelHeaders(true);
+          await sheets.spreadsheets.values.append({ spreadsheetId, range: "parcels!A:U",
             valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
-            requestBody: { values: [parcelCells(parcelRecord, images)] } });
+            requestBody: { values: [parcelMirrorCells(parcelRecord, images)] } });
         }
         return image;
       }));
@@ -428,4 +449,4 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
 }
 
 module.exports = { createGoogleParcelIntegration, userCells, parcelCells, formatCoordinate,
-  parseParcelImages, imageLink, PARCEL_HEADERS };
+  parcelMirrorCells, USER_HEADERS, parseParcelImages, imageLink, PARCEL_HEADERS, PARCEL_MIRROR_HEADERS };

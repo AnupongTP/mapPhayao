@@ -88,7 +88,38 @@ async function findExistingLocalDevUser(userId, options = {}) {
     ? { id: row.id, lineUserId } : null;
 }
 
+function validateRealName(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > 120 || /[\x00-\x1f\x7f]/.test(value)) {
+    throw createHttpError(400, "กรุณาระบุชื่อและนามสกุล อย่างละไม่เกิน 120 ตัวอักษร");
+  }
+  return value.trim().replace(/\s+/g, " ");
+}
+
+async function getProfile(userId, database = db) {
+  const result = await database.query(`SELECT id, first_name, last_name FROM app.users WHERE id = $1`, [userId]);
+  const row = result.rows[0];
+  if (!row) throw createHttpError(404, "ไม่พบข้อมูลผู้ใช้งาน");
+  return { userId: row.id, firstName: row.first_name || "", lastName: row.last_name || "", complete: Boolean(row.first_name && row.last_name) };
+}
+
+async function saveProfile(userId, payload) {
+  const first = validateRealName(payload.firstName);
+  const last = validateRealName(payload.lastName);
+  await db.query(`UPDATE app.users SET first_name = $2, last_name = $3, updated_at = now() WHERE id = $1`, [userId, first, last]);
+  return getProfile(userId);
+}
+
+async function resolveLandowner(userId, payload, database = db) {
+  const profile = await getProfile(userId, database);
+  if (!profile.complete) throw createHttpError(409, "กรุณากรอกข้อมูลผู้ใช้งานก่อนบันทึกแปลง");
+  if (!["owner", "officer"].includes(payload.recorderRole)) throw createHttpError(400, "กรุณาเลือกฐานะผู้บันทึกข้อมูล");
+  return payload.recorderRole === "owner"
+    ? { recorderRole: "owner", landownerFirstName: profile.firstName, landownerLastName: profile.lastName }
+    : { recorderRole: "officer", landownerFirstName: validateRealName(payload.landownerFirstName), landownerLastName: validateRealName(payload.landownerLastName) };
+}
+
 module.exports = {
+  getProfile, saveProfile, resolveLandowner, validateRealName,
   findOrCreateLineUser,
   findExistingLocalDevUser,
   updateVerifiedDisplayName,

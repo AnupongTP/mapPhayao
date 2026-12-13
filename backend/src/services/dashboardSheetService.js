@@ -57,6 +57,12 @@ function sheetGeometry(value) {
   return { shape, bounds };
 }
 
+function parseWater(value) {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    return Array.isArray(parsed) ? [...new Set(parsed.filter(code => ["rain", "irrigation", "surface", "pond", "groundwater", "other"].includes(code)))] : [];
+  } catch { return []; }
+}
 function normalizeRow(row) {
   if (!Array.isArray(row)) return null;
   const parcelCode = String(row[2] || "").trim();
@@ -70,6 +76,8 @@ function normalizeRow(row) {
   const areaRai = Number(row[10]);
   return {
     parcelCode, parcelName: String(row[3] || "").trim(),
+    landownerFirstName: String(row[19] || "").trim(),
+    waterSources: parseWater(row[16]), waterSourceOther: typeof row[17] === "string" ? row[17].slice(0,200) : "",
     crop: String(row[4] || "").trim() || "ไม่ระบุ",
     variety: String(row[5] || "").trim(),
     plantingDate: /^\d{4}-\d{2}-\d{2}$/.test(row[6] || "") ? row[6] : null,
@@ -113,6 +121,7 @@ async function classifyTambons(rows, database) {
 function publicParcel(row) {
   return {
     parcelId: row.parcelCode, parcelCode: row.parcelCode, parcelName: row.parcelName,
+    landownerFirstName: row.landownerFirstName, waterSources: row.waterSources, waterSourceOther: row.waterSourceOther,
     crop: row.crop, variety: row.variety, plantingDate: row.plantingDate,
     areaRai: row.areaRai, tambonCode: row.tambonCode, tambonName: row.tambonName,
     lat: row.point?.lat ?? null, lng: row.point?.lng ?? null, photoCount: row.images.length,

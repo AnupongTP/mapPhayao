@@ -4,7 +4,7 @@ const { logGoogleFailure } = require("../utils/googleError");
 async function mirrorUser(userId, google, database = db) {
   if (!google?.enabled) return;
   const result = await database.query(`
-    SELECT id, display_name, created_at, updated_at FROM app.users WHERE id = $1;
+    SELECT id, display_name, created_at, updated_at, first_name, last_name FROM app.users WHERE id = $1;
   `, [userId]);
   if (result.rows[0]) await google.upsertUser(result.rows[0]);
 }
@@ -19,7 +19,8 @@ async function getParcelMirrorRecord(parcelId, database = db) {
       ST_Y(representative.point) AS representative_lat,
       ROUND(ST_Area(p.geom)::numeric, 2) AS area_sqm,
       ROUND((ST_Area(p.geom) / 1600.0)::numeric, 2) AS area_rai,
-      p.note, p.created_at, p.updated_at
+      p.note, p.created_at, p.updated_at, p.water_sources, p.water_source_other,
+      p.recorder_role, p.landowner_first_name, p.landowner_last_name
     FROM app.parcels p
     JOIN app.users u ON u.id = p.owner_user_id
     CROSS JOIN LATERAL (

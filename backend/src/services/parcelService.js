@@ -2,6 +2,7 @@
 const db = require("../config/database");
 const appUserService = require("./appUserService");
 const createHttpError = require("../utils/httpError");
+const createRequests = require("./parcelCreateRequestService");
 
 const MIN_PARCEL_AREA_SQM = 10;
 const DEFAULT_LIMIT = 100;
@@ -10,6 +11,26 @@ const PARCEL_NOT_FOUND_MESSAGE = "Parcel not found";
 const AUTH_REQUIRED_MESSAGE = "LINE authentication required";
 const MAX_AUTO_PARCEL_NAME_NUMBER = 9223372036854775807n;
 const AUTOMATIC_PARCEL_NAME = /^แปลงที่ [1-9][0-9]*$/;
+
+// Smallest positive number not used by an existing automatic-style name.
+// Result never exceeds names.length + 1, so no MAX check is needed.
+function smallestFreeAutoParcelNumber(names) {
+  const used = new Set();
+  for (const name of names) {
+    if (AUTOMATIC_PARCEL_NAME.test(name || "")) used.add(BigInt(name.slice("แปลงที่ ".length)));
+  }
+  let number = 1n;
+  while (used.has(number)) number += 1n;
+  return number;
+}
+
+async function listOwnerAutoParcelNames(database, ownerUserId) {
+  const result = await database.query(
+    "SELECT parcel_name FROM app.parcels WHERE owner_user_id = $1 AND parcel_name ~ '^แปลงที่ [1-9][0-9]*$';",
+    [ownerUserId]
+  );
+  return result.rows.map((row) => row.parcel_name);
+}
 
 function normalizeText(value) {
   if (value === null || value === undefined) {
@@ -56,6 +77,23 @@ function validateNote(value) {
   return value.trim() || null;
 }
 
+function validateWaterSources(sources = [], other = null) {
+  const allowed = new Set(["rain", "irrigation", "surface", "pond", "groundwater", "other"]);
+  if (!Array.isArray(sources) || sources.length > 6 ||
+      sources.some((source) => typeof source !== "string" || !allowed.has(source))) {
+    throw createHttpError(400, "ข้อมูลแหล่งน้ำไม่ถูกต้อง");
+  }
+  const waterSources = [...new Set(sources)];
+  if (other !== null && other !== undefined && (typeof other !== "string" || other.length > 200)) {
+    throw createHttpError(400, "รายละเอียดแหล่งน้ำต้องไม่เกิน 200 ตัวอักษร");
+  }
+  const waterSourceOther = waterSources.includes("other") ? (other || "").trim() : null;
+  if (waterSources.includes("other") && !waterSourceOther) {
+    throw createHttpError(400, "กรุณาระบุแหล่งน้ำอื่น ๆ");
+  }
+  return { waterSources, waterSourceOther };
+}
+
 function validateAppUserId(value) {
   return validateUuid(value);
 }
@@ -86,11 +124,16 @@ function mapParcelRow(row) {
   return {
     id: row.id,
     parcelCode: row.parcel_code,
+    recorderRole: row.recorder_role || null,
+    landownerFirstName: row.landowner_first_name || "",
+    landownerLastName: row.landowner_last_name || "",
     parcelName: row.parcel_name,
     cropType: row.crop_type,
     riceVariety: row.rice_variety,
     plantingDate: row.planting_date,
     note: row.note,
+    waterSources: row.water_sources || [],
+    waterSourceOther: row.water_source_other || null,
     areaSqm: row.area_sqm === null ? null : Number(row.area_sqm),
     areaRai: row.area_rai === null ? null : Number(row.area_rai),
     representativePoint: !Number.isFinite(Number(row.representative_lat)) ||
@@ -112,6 +155,9 @@ const PARCEL_SELECT_FIELDS = `
   rice_variety,
   to_char(planting_date, 'YYYY-MM-DD') AS planting_date,
   note,
+  water_sources,
+  water_source_other,
+  recorder_role, landowner_first_name, landowner_last_name,
   ROUND(ST_Area(geom)::numeric, 2) AS area_sqm,
   ROUND((ST_Area(geom) / 1600.0)::numeric, 2) AS area_rai,
   ST_AsGeoJSON(ST_Transform(geom, 4326))::json AS geometry,
@@ -158,6 +204,30 @@ async function withOwnerNameWriteLock(ownerUserId, work) {
   }
 }
 
+// A preview only: do not create the owner, reserve a name, or advance the counter.
+async function suggestParcelName(lineUserId) {
+  const subject = normalizeText(lineUserId);
+  if (!subject) throw createHttpError(401, AUTH_REQUIRED_MESSAGE);
+  const owner = await db.query(`
+    SELECT id FROM app.users WHERE line_user_id = $1 LIMIT 1;
+  `, [subject]);
+  if (!owner.rows[0]) return "แปลงที่ 1";
+  return `แปลงที่ ${smallestFreeAutoParcelNumber(await listOwnerAutoParcelNames(db, owner.rows[0].id))}`;
+}
+
+function normalizeCreatePayload(payload) {
+  const water = validateWaterSources(payload.waterSources, payload.waterSourceOther);
+  return {
+    geometry: { type: validateGeometry(payload.geometry).type, coordinates: payload.geometry.coordinates },
+    parcelName: normalizeText(payload.parcelName), cropType: normalizeText(payload.cropType),
+    riceVariety: normalizeText(payload.riceVariety), plantingDate: validateDate(payload.plantingDate),
+    note: validateNote(payload.note), ...water,
+    recorderRole: payload.recorderRole || null,
+    landownerFirstName: payload.recorderRole === "officer" ? appUserService.validateRealName(payload.landownerFirstName) : null,
+    landownerLastName: payload.recorderRole === "officer" ? appUserService.validateRealName(payload.landownerLastName) : null,
+  };
+}
+
 async function createParcel(payload, options = {}) {
   // บันทึกแปลงใน transaction เดียว เพื่อไม่ให้รหัสแปลงกับ geometry หลุดจากกัน
   const geometry = validateGeometry(payload.geometry);
@@ -166,8 +236,11 @@ async function createParcel(payload, options = {}) {
   const riceVariety = normalizeText(payload.riceVariety);
   const plantingDate = validateDate(payload.plantingDate);
   const note = validateNote(payload.note);
+  const water = validateWaterSources(payload.waterSources, payload.waterSourceOther);
   const lineUserId = normalizeText(options.lineUserId);
   const userService = options.appUserService || appUserService;
+  const requestId = payload.clientRequestId === undefined ? null : createRequests.validateClientRequestId(payload.clientRequestId);
+  const fingerprint = requestId ? createRequests.normalizeCreateFingerprint(payload) : null;
 
   if (!cropType) {
     throw createHttpError(400, "กรุณาระบุชนิดพืช");
@@ -183,6 +256,8 @@ async function createParcel(payload, options = {}) {
     await client.query("BEGIN");
     const appUser = await userService.findOrCreateLineUser(lineUserId, { client });
     const ownerUserId = validateAppUserId(appUser?.id);
+    // Lock the owner before inserting the ledger FK. Otherwise different keys
+    // can both hold FK KEY SHARE locks and deadlock upgrading the name lock.
     const counter = await client.query(`
       SELECT next_auto_parcel_name_number
       FROM app.users
@@ -190,33 +265,20 @@ async function createParcel(payload, options = {}) {
       FOR UPDATE;
     `, [ownerUserId]);
     if (!counter.rows[0]) throw new Error("Parcel owner counter is missing");
+    if (requestId) {
+      const claim = await createRequests.claimCreateRequest(ownerUserId, requestId, fingerprint, client);
+      if (claim.kind === "created") {
+        await client.query("COMMIT");
+        if (options.onReplay) options.onReplay();
+        return claim.parcel;
+      }
+    }
+    const landowner = await appUserService.resolveLandowner(ownerUserId, payload, client);
     let savedParcelName = parcelName;
     if (savedParcelName) {
       await assertAutomaticStyleNameAvailable(client, ownerUserId, savedParcelName);
     } else {
-      let number = BigInt(counter.rows[0].next_auto_parcel_name_number);
-      while (number <= MAX_AUTO_PARCEL_NAME_NUMBER) {
-        const candidate = `แปลงที่ ${number}`;
-        const occupied = await client.query(`
-          SELECT EXISTS (
-            SELECT 1 FROM app.parcels
-            WHERE owner_user_id = $1 AND parcel_name = $2
-          ) AS occupied;
-        `, [ownerUserId, candidate]);
-        if (!occupied.rows[0]?.occupied) {
-          savedParcelName = candidate;
-          break;
-        }
-        number += 1n;
-      }
-      if (!savedParcelName || number === MAX_AUTO_PARCEL_NAME_NUMBER) {
-        throw createHttpError(409, "ไม่สามารถตั้งชื่อแปลงอัตโนมัติเพิ่มได้");
-      }
-      await client.query(`
-        UPDATE app.users
-        SET next_auto_parcel_name_number = $2::bigint
-        WHERE id = $1;
-      `, [ownerUserId, String(number + 1n)]);
+      savedParcelName = `แปลงที่ ${smallestFreeAutoParcelNumber(await listOwnerAutoParcelNames(client, ownerUserId))}`;
     }
 
     const result = await client.query(
@@ -243,6 +305,13 @@ async function createParcel(payload, options = {}) {
           ST_Area(geom) AS area_sqm
         FROM prepared
       ),
+      sequence_value AS MATERIALIZED (
+        SELECT geom, nextval('app.parcel_code_seq')::text AS sequence_text
+        FROM checked
+        WHERE NOT is_empty
+          AND is_valid
+          AND area_sqm >= $6
+      ),
       inserted AS (
         INSERT INTO app.parcels (
           parcel_code,
@@ -251,6 +320,9 @@ async function createParcel(payload, options = {}) {
           rice_variety,
           planting_date,
           note,
+          water_sources,
+          water_source_other,
+          recorder_role, landowner_first_name, landowner_last_name,
           geom,
           owner_user_id
         )
@@ -258,18 +330,18 @@ async function createParcel(payload, options = {}) {
           'PY-' ||
             EXTRACT(YEAR FROM CURRENT_DATE)::text ||
             '-' ||
-            LPAD(nextval('app.parcel_code_seq')::text, 4, '0'),
+            LPAD(sequence_text, GREATEST(6, length(sequence_text)), '0'),
           $2,
           $3,
           $4,
           $5::date,
           $8,
+          $9::text[],
+          $10,
+          $11, $12, $13,
           geom,
           $7::uuid
-        FROM checked
-        WHERE NOT is_empty
-          AND is_valid
-          AND area_sqm >= $6
+        FROM sequence_value
         RETURNING ${PARCEL_SELECT_FIELDS}
       )
       SELECT
@@ -288,6 +360,9 @@ async function createParcel(payload, options = {}) {
         MIN_PARCEL_AREA_SQM,
         ownerUserId,
         note,
+        water.waterSources,
+        water.waterSourceOther,
+        landowner.recorderRole, landowner.landownerFirstName, landowner.landownerLastName,
       ],
     );
 
@@ -328,6 +403,7 @@ async function createParcel(payload, options = {}) {
       throw createHttpError(400, "ไม่สามารถบันทึกแปลงได้ กรุณาลองใหม่");
     }
 
+    if (requestId) await createRequests.completeCreateRequest(ownerUserId, requestId, result.rows[0].id, client);
     await client.query("COMMIT");
     return mapParcelRow(result.rows[0]);
   } catch (error) {
@@ -438,8 +514,15 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
   const hasPlantingDate = Object.prototype.hasOwnProperty.call(payload, "plantingDate");
   const hasNote = Object.prototype.hasOwnProperty.call(payload, "note");
   const hasGeometry = Object.prototype.hasOwnProperty.call(payload, "geometry");
+  const hasWater = Object.prototype.hasOwnProperty.call(payload, "waterSources");
+  if (!hasWater && Object.prototype.hasOwnProperty.call(payload, "waterSourceOther")) {
+    throw createHttpError(400, "กรุณาส่งรายการแหล่งน้ำพร้อมรายละเอียด");
+  }
+  const water = hasWater ? validateWaterSources(payload.waterSources, payload.waterSourceOther) : null;
+  const hasOwner = ["recorderRole", "landownerFirstName", "landownerLastName"].some(key => Object.prototype.hasOwnProperty.call(payload, key));
+  const landowner = hasOwner ? await appUserService.resolveLandowner(ownerUserId, payload, database) : null;
 
-  if (!hasParcelName && !hasCropType && !hasRiceVariety && !hasPlantingDate && !hasNote && !hasGeometry) {
+  if (!hasParcelName && !hasCropType && !hasRiceVariety && !hasPlantingDate && !hasNote && !hasGeometry && !hasWater && !hasOwner) {
     throw createHttpError(400, "ไม่มีข้อมูลสำหรับแก้ไข");
   }
 
@@ -494,6 +577,11 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
             rice_variety = CASE WHEN $6 THEN $7 ELSE rice_variety END,
             planting_date = CASE WHEN $8 THEN $9::date ELSE planting_date END,
             note = CASE WHEN $13 THEN $14 ELSE note END,
+            water_sources = CASE WHEN $15 THEN $16::text[] ELSE water_sources END,
+            water_source_other = CASE WHEN $15 THEN $17 ELSE water_source_other END,
+            recorder_role = CASE WHEN $18 THEN $19 ELSE recorder_role END,
+            landowner_first_name = CASE WHEN $18 THEN $20 ELSE landowner_first_name END,
+            landowner_last_name = CASE WHEN $18 THEN $21 ELSE landowner_last_name END,
             geom = checked.geom,
             updated_at = now()
           FROM checked, matched
@@ -501,7 +589,7 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
             AND NOT checked.is_empty
             AND checked.is_valid
             AND checked.area_sqm >= $12
-          RETURNING app.parcels.id
+          RETURNING app.parcels.id, app.parcels.water_sources, app.parcels.water_source_other, app.parcels.recorder_role, app.parcels.landowner_first_name, app.parcels.landowner_last_name
         )
         SELECT
           app.parcels.id,
@@ -511,6 +599,9 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
           app.parcels.rice_variety,
           to_char(app.parcels.planting_date, 'YYYY-MM-DD') AS planting_date,
           app.parcels.note,
+          updated.recorder_role, updated.landowner_first_name, updated.landowner_last_name,
+          updated.water_sources,
+          updated.water_source_other,
           ROUND(ST_Area(app.parcels.geom)::numeric, 2) AS area_sqm,
           ROUND((ST_Area(app.parcels.geom) / 1600.0)::numeric, 2) AS area_rai,
           ST_AsGeoJSON(ST_Transform(app.parcels.geom, 4326))::json AS geometry,
@@ -541,6 +632,10 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
           MIN_PARCEL_AREA_SQM,
           hasNote,
           note,
+          hasWater,
+          water?.waterSources || [],
+          water?.waterSourceOther || null,
+          hasOwner, landowner?.recorderRole || null, landowner?.landownerFirstName || null, landowner?.landownerLastName || null,
         ],
       );
 
@@ -591,6 +686,11 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
       rice_variety = CASE WHEN $6 THEN $7 ELSE rice_variety END,
       planting_date = CASE WHEN $8 THEN $9::date ELSE planting_date END,
       note = CASE WHEN $11 THEN $12 ELSE note END,
+      water_sources = CASE WHEN $13 THEN $14::text[] ELSE water_sources END,
+      water_source_other = CASE WHEN $13 THEN $15 ELSE water_source_other END,
+      recorder_role = CASE WHEN $16 THEN $17 ELSE recorder_role END,
+      landowner_first_name = CASE WHEN $16 THEN $18 ELSE landowner_first_name END,
+      landowner_last_name = CASE WHEN $16 THEN $19 ELSE landowner_last_name END,
       updated_at = now()
     WHERE id = $1
       AND owner_user_id = $10
@@ -609,6 +709,10 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
       ownerUserId,
       hasNote,
       note,
+      hasWater,
+      water?.waterSources || [],
+      water?.waterSourceOther || null,
+      hasOwner, landowner?.recorderRole || null, landowner?.landownerFirstName || null, landowner?.landownerLastName || null,
     ],
   );
 
@@ -678,7 +782,25 @@ async function withParcelMutationLock(id, work) {
   }
 }
 
+async function listNearbyOutlines(userId, bbox) {
+  if (typeof bbox !== "string" || !/^[-0-9.,]+$/.test(bbox)) throw createHttpError(400, "ขอบเขตแผนที่ไม่ถูกต้อง");
+  if (bbox.split(",").some(part => !part)) throw createHttpError(400, "ขอบเขตแผนที่ไม่ถูกต้อง");
+  const bounds = bbox.split(",").map(Number);
+  const [west, south, east, north] = bounds;
+  if (bounds.length !== 4 || !bounds.every(Number.isFinite) || west < -180 || east > 180 || south < -85 || north > 85 || west >= east || south >= north || east - west > 1 || north - south > 1) {
+    throw createHttpError(400, "กรุณาซูมเข้าเพื่อดูขอบเขตแปลง");
+  }
+  const result = await db.query(`
+    SELECT ST_AsGeoJSON(ST_Transform(geom, 4326))::json AS geometry
+    FROM app.parcels
+    WHERE owner_user_id <> $1 AND ST_Intersects(geom, ST_Transform(ST_MakeEnvelope($2,$3,$4,$5,4326),32647))
+    ORDER BY id LIMIT 501`, [validateAppUserId(userId), west, south, east, north]);
+  return { type: "FeatureCollection", features: result.rows.slice(0,500).map(row => ({ type: "Feature", properties: {}, geometry: row.geometry })), truncated: result.rows.length > 500 };
+}
+
 module.exports = {
+  listNearbyOutlines,
+  suggestParcelName,
   createParcel,
   getOwnedParcelById,
   listOwnedParcels,
@@ -687,9 +809,13 @@ module.exports = {
   getOwnedParcelAnalysisInput,
   withParcelMutationLock,
   _private: {
+    normalizeCreatePayload,
     mapParcelRow,
     normalizeText,
+    smallestFreeAutoParcelNumber,
+    listOwnerAutoParcelNames,
     validateDate,
+    validateWaterSources,
     validateGeometry,
     validateUuid,
   },

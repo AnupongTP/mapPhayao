@@ -223,6 +223,7 @@
       riceVariety: form.elements.riceVariety.value.trim(),
       plantingDate: form.elements.plantingDate.value,
       note: form.elements.note.value.trim(),
+      ...window.MapParcelWater.read(form),
     };
   }
 
@@ -232,13 +233,17 @@
     const form = createElement("form", "parcel-form");
     form.id = `${idPrefix}-form`;
     const fields = createElement("div", "parcel-form-fields");
+    const cultivationGroup = createElement("section", "parcel-form-section");
+    cultivationGroup.appendChild(createElement("h4", "parcel-form-section-title", "ข้อมูลแปลงและการเพาะปลูก"));
+    const attachmentsGroup = createElement("section", "parcel-form-section");
+    attachmentsGroup.appendChild(createElement("h4", "parcel-form-section-title", "รูปภาพและหมายเหตุ"));
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.name = "parcelName";
     nameInput.required = true;
     nameInput.maxLength = 120;
     nameInput.value = parcel?.parcelName || parcel?.name || "";
-    createField(fields, `${idPrefix}-name`, TEXT.parcelName, nameInput);
+    createField(cultivationGroup, `${idPrefix}-name`, TEXT.parcelName, nameInput);
 
     const cropSelect = document.createElement("select");
     cropSelect.name = "cropType";
@@ -250,20 +255,24 @@
       cropSelect.appendChild(element);
     });
     cropSelect.value = parcel?.cropType || "rice";
-    createField(fields, `${idPrefix}-crop`, TEXT.cropType, cropSelect);
+    createField(cultivationGroup, `${idPrefix}-crop`, TEXT.cropType, cropSelect);
 
     const riceInput = document.createElement("input");
     riceInput.type = "text";
     riceInput.name = "riceVariety";
     riceInput.maxLength = 120;
     riceInput.value = parcel?.riceVariety || "";
-    createField(fields, `${idPrefix}-rice-variety`, TEXT.riceVariety, riceInput);
+    createField(cultivationGroup, `${idPrefix}-rice-variety`, TEXT.riceVariety, riceInput);
 
     const dateInput = document.createElement("input");
     dateInput.type = "date";
     dateInput.name = "plantingDate";
     dateInput.value = parcel?.plantingDate || "";
-    createField(fields, `${idPrefix}-planting-date`, TEXT.plantingDate, dateInput);
+    createField(cultivationGroup, `${idPrefix}-planting-date`, TEXT.plantingDate, dateInput);
+    const ownerField = window.MapUserProfile.createOwnerField(parcel || {});
+    fields.append(ownerField.element, cultivationGroup);
+    const waterField = window.MapParcelWater.create(parcel || {});
+    fields.appendChild(waterField.element);
 
     let cancelButton;
     let submitButton;
@@ -275,14 +284,16 @@
     }) : null;
     if (photoEditor) {
       backdrop.photoEditor = photoEditor;
-      fields.appendChild(photoEditor.element);
+      attachmentsGroup.appendChild(photoEditor.element);
     }
 
     const noteInput = document.createElement("textarea");
     noteInput.name = "note";
     noteInput.maxLength = 5000;
     noteInput.value = parcel?.note || "";
-    createField(fields, `${idPrefix}-note`, TEXT.note, noteInput);
+    createField(attachmentsGroup, `${idPrefix}-note`, TEXT.note, noteInput);
+
+    fields.appendChild(attachmentsGroup);
 
     const status = createElement("p", "parcel-sheet-status");
     status.id = `${idPrefix}-status`;
@@ -291,19 +302,23 @@
     status.setAttribute("role", "status");
 
     const actions = createElement("div", "parcel-sheet-actions");
-    cancelButton = createElement("button", "panel-button secondary", TEXT.cancel);
-    uiIcons.setActionLabel(cancelButton, TEXT.cancel);
-    cancelButton.type = "button";
-    cancelButton.addEventListener("click", () => closeSheet(backdrop));
+    cancelButton = closeButton;
     submitButton = createElement("button", "panel-button", confirmText);
     uiIcons.setActionLabel(submitButton, confirmText, "save");
     submitButton.type = "submit";
     submitButton.disabled = Boolean(photoEditor);
-    actions.append(cancelButton, submitButton);
+    actions.append(submitButton);
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const metadata = normalizeMetadataFromForm(form);
+      const metadata = { ...normalizeMetadataFromForm(form), ...ownerField.read() };
+      const ownerError = ownerField.validate();
+      if (ownerError) { setStatus(status, ownerError, "error"); return; }
+      const waterError = waterField.validate();
+      if (waterError) {
+        setStatus(status, waterError, "error");
+        return;
+      }
       if (!metadata.parcelName) {
         setStatus(status, "กรุณาระบุชื่อแปลง", "error");
         nameInput.focus();
@@ -313,14 +328,30 @@
       submitButton.disabled = true;
       cancelButton.disabled = true;
       setStatus(status, idPrefix === "parcel-save" ? TEXT.saving : TEXT.updating);
+      let progress;
+      let savedResult;
+      const reportProgress = message => { setStatus(status, message); progress?.update(message); };
 
       try {
+        if (idPrefix === "parcel-edit") {
+          closeButton.disabled = true;
+          progress = window.MapUi.createParcelSaveProgress({ editing: true });
+        }
         if (photoEditor) {
           const patch = {};
           ["parcelName", "cropType", "riceVariety", "plantingDate", "note"].forEach((key) => {
             if ((metadata[key] || "") !== (parcel[key] || "")) patch[key] = metadata[key] || "";
           });
-          const updated = await photoEditor.save(patch);
+          if (JSON.stringify([...metadata.waterSources].sort()) !== JSON.stringify([...(parcel.waterSources || [])].sort()) ||
+              (metadata.waterSourceOther || "") !== (parcel.waterSourceOther || "")) {
+            patch.waterSources = metadata.waterSources;
+            patch.waterSourceOther = metadata.waterSourceOther;
+          }
+          if (["recorderRole", "landownerFirstName", "landownerLastName"].some(key => (metadata[key] || "") !== (parcel[key] || ""))) {
+            Object.assign(patch, ownerField.read());
+          }
+          const updated = await photoEditor.save(patch, reportProgress);
+          savedResult = updated;
           await onSubmit(updated);
           backdrop.photoEditCompleted = true;
           closeButton.disabled = false;
@@ -328,8 +359,16 @@
           await onSubmit(metadata, (message) => setStatus(status, message));
         }
         setStatus(status, idPrefix === "parcel-save" ? TEXT.saved : TEXT.updated, "success");
-        window.setTimeout(() => closeSheet(backdrop), 700);
+        if (progress) {
+          await progress.finish("success", TEXT.updated, { editing: true, parcelSaved: true,
+            parcelName: savedResult?.parcelName || metadata.parcelName, photoCount: savedResult?.images?.length || 0 });
+          closeSheet(backdrop);
+        } else window.setTimeout(() => closeSheet(backdrop), 700);
       } catch (error) {
+        if (progress) await progress.finish(error.partialSuccess || savedResult ? "partial" : "error",
+          savedResult ? "ข้อมูลแปลงบันทึกแล้ว แต่แสดงผลต่อไม่สำเร็จ กรุณาเปิดแปลงอีกครั้ง"
+            : error.partialSuccess ? error.message : getFriendlyError(error));
+        closeButton.disabled = Boolean(photoEditor?.operationId);
         submitButton.disabled = Boolean(photoEditor?.loadFailed);
         cancelButton.disabled = Boolean(photoEditor?.operationId);
         setStatus(
@@ -359,6 +398,8 @@
       [TEXT.plantingDate, parcel.plantingDate],
       ["รูปภาพ", `${parcel.photos?.length || 0}/5 รูป`],
       [TEXT.note, parcel.note],
+      ["ชื่อ–นามสกุล", window.MapUserProfile.ownerName(parcel)],
+      ["การใช้น้ำในแปลง", window.MapParcelWater.format(parcel)],
     ];
     values.forEach(([label, value]) => {
       summary.append(createElement("dt", null, label), createElement("dd", null, value || "-"));
@@ -508,9 +549,6 @@
     if (parcel.riceVariety) {
       summary.push(parcel.riceVariety);
     }
-    if (parcel.plantingDate) {
-      summary.push(formatters.formatThaiDateOnly(parcel.plantingDate));
-    }
     if (parcel.areaRai !== null && parcel.areaRai !== undefined) {
       summary.push(formatters.formatAreaRaiCompact(parcel.areaRai));
     }
@@ -600,10 +638,13 @@
         return button;
       };
 
-      actions.append(
-        makeButton("ดูแปลง", () => handlers.onOpenParcel?.(parcel)),
+      const primaryActions = createElement("div", "saved-parcel-action-group");
+      primaryActions.append(
+        makeButton("ดูแปลง", () => handlers.onOpenParcel?.(parcel), "parcel-action primary"),
         makeButton("รายละเอียด", () => handlers.onAnalyzeParcel?.(parcel, { reuseCachedResult: true })),
-        makeButton("วิเคราะห์ใหม่", () => handlers.onAnalyzeParcel?.(parcel)),
+      );
+      const editActions = createElement("div", "saved-parcel-action-group");
+      editActions.append(
         makeButton("แก้ไขข้อมูล", () => {
           openEditSheet(parcel, async (updatedParcel) => {
             cachedParcels = cachedParcels.map((item) =>
@@ -614,8 +655,13 @@
           });
         }),
         makeButton(TEXT.editBoundary, () => handlers.onEditBoundary?.(parcel)),
-        makeButton("ลบ", () => openDeleteDialog(parcel, container), "parcel-action danger full-width"),
       );
+      const secondaryActions = createElement("div", "saved-parcel-action-group saved-parcel-secondary-actions");
+      secondaryActions.append(
+        makeButton("วิเคราะห์ใหม่", () => handlers.onAnalyzeParcel?.(parcel)),
+        makeButton("ลบ", () => openDeleteDialog(parcel, container), "parcel-action danger-quiet"),
+      );
+      actions.append(primaryActions, editActions, secondaryActions);
 
       card.append(header, actions);
       container.appendChild(card);

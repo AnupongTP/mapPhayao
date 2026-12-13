@@ -154,14 +154,18 @@
       render();
     });
 
-    async function save(metadata) {
+    async function save(metadata, onProgress = () => {}) {
+      onProgress("กำลังตรวจสอบรายการแก้ไข...");
       await ready;
       if (!detail || disposed) throw new Error("ไม่สามารถโหลดรูปภาพแปลงได้");
       if (finalCount() > MAX_PHOTOS) throw new Error("เลือกได้สูงสุด 5 รูป");
       const photoChanged = markedForDelete.size > 0 || newPhotos.length > 0;
       if (!photoChanged && !operationId) {
         if (!Object.keys(metadata).length) return detail;
-        return (await window.MapApi.updateMyParcel(parcel.id, metadata)).parcel;
+        onProgress("กำลังบันทึกข้อมูลแปลง...");
+        const updated = (await window.MapApi.updateMyParcel(parcel.id, metadata)).parcel;
+        // Metadata PATCH does not return photo references; this operation leaves them unchanged.
+        return { ...updated, images: detail.images || [] };
       }
       if (operationId && JSON.stringify(metadata) !== operationMetadata) {
         throw new Error("รายการแก้ไขเริ่มแล้ว กรุณาบันทึกข้อมูลเดิมให้เสร็จก่อน");
@@ -170,6 +174,7 @@
       render();
       try {
         if (!operationId) {
+          onProgress("กำลังเตรียมบันทึกการแก้ไขรูปภาพ...");
           const result = await window.MapApi.beginSavedPhotoEdit(parcel.id, {
             expectedUpdatedAt: detail.updatedAt,
             expectedImageIds: existing.map((photo) => photo.id),
@@ -181,6 +186,7 @@
           operationMetadata = JSON.stringify(metadata);
           render();
         }
+        onProgress("กำลังตรวจสอบสถานะการแก้ไขรูปภาพ...");
         const status = await window.MapApi.getSavedPhotoEdit(parcel.id, operationId);
         if (status.operation.status === "ambiguous") {
           throw new Error("ผลการอัปโหลดรูปภาพยังไม่แน่ชัด กรุณาติดต่อผู้ดูแล ห้ามอัปโหลดรูปเดิมซ้ำ");
@@ -192,10 +198,12 @@
         for (const [index, photo] of newPhotos.entries()) {
           if (uploaded.has(photo.clientPhotoId)) continue;
           await window.MapParcelPhotoProcessing.uploadWithRetry(photo, parcel.id,
-            index + 1, newPhotos.length, (progress) => note(progress),
+            index + 1, newPhotos.length, (progress) => { note(progress); onProgress(progress); },
             { photoEditOperationId: operationId });
         }
+        onProgress("กำลังบันทึกชุดรูปภาพและข้อมูลแปลง...");
         await window.MapApi.finalizeSavedPhotoEdit(parcel.id, operationId);
+        onProgress("กำลังตรวจสอบผลการบันทึก...");
         return (await window.MapApi.getMyParcel(parcel.id)).parcel;
       } catch (error) {
         if (error.photoSetCommitted) error.partialSuccess = true;
