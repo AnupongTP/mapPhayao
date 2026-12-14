@@ -1,0 +1,96 @@
+/* Throwaway keyboard experiment spike (mobile <= 700px). Zero effect unless html has kb-* classes. */
+.kb-spike-badge {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  right: calc(8px + env(safe-area-inset-right));
+  z-index: 9999;
+  pointer-events: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  font: 600 11px/1.4 monospace;
+}
+
+@media (max-width: 700px) {
+  /* Experiment: kb-pad — add keyboard-overlap padding to active scroll container */
+  html.kb-pad .parcel-form-fields.kb-pad-active,
+  html.kb-pad .parcel-sheet-body.kb-pad-active {
+    padding-bottom: calc(14px + var(--kb-pad, 0px));
+  }
+  html.kb-pad .parcel-modal.kb-pad-active {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom) + var(--kb-pad, 0px));
+  }
+  html.kb-pad dialog.user-profile-dialog.kb-pad-active {
+    padding-bottom: calc(24px + var(--kb-pad, 0px));
+  }
+
+  /* Experiment: kb-hidemap — hide #map and drop shadows/blur while a form is open */
+  html.kb-hidemap body:has(.parcel-sheet-backdrop, .parcel-modal-backdrop, dialog.user-profile-dialog[open]) #map {
+    visibility: hidden;
+  }
+  html.kb-hidemap .parcel-sheet-backdrop,
+  html.kb-hidemap .parcel-modal-backdrop {
+    background: #f3f4f6;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  html.kb-hidemap dialog.user-profile-dialog::backdrop {
+    background: #f3f4f6;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  html.kb-hidemap .parcel-sheet,
+  html.kb-hidemap .parcel-modal,
+  html.kb-hidemap dialog.user-profile-dialog {
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* Experiment: kb-full — full-screen forms using locked viewport height */
+  html.kb-full .parcel-sheet-backdrop,
+  html.kb-full .parcel-modal-backdrop {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--locked-vh, 100dvh);
+    padding: 0;
+    align-items: stretch;
+  }
+  html.kb-full .parcel-sheet-backdrop .parcel-sheet {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  html.kb-full .parcel-sheet-backdrop .parcel-sheet-body,
+  html.kb-full .parcel-sheet-backdrop .parcel-form-fields {
+    flex: 1 1 auto;
+  }
+  html.kb-full .parcel-modal-backdrop .parcel-modal {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  html.kb-full dialog.user-profile-dialog {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    height: var(--locked-vh, 100dvh);
+    max-height: var(--locked-vh, 100dvh);
+    border-radius: 0;
+  }
+}
