@@ -2549,7 +2549,17 @@
 
   function initMap() {
     const mapConfig = window.AppConfig.map;
-    const map = L.map("map").setView(mapConfig.center, mapConfig.zoom);
+    const map = L.map("map", { trackResize: false }).setView(mapConfig.center, mapConfig.zoom);
+    // Leaflet's own resize tracking is off: debounce and defer while a text field is focused.
+    const resizeController = window.MapResize.createMapResizeController({
+      invalidate: () => map.invalidateSize({ debounceMoveend: true }),
+      isEditingText: () => window.MapResize.isTextEntryElement(document.activeElement),
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (id) => window.clearTimeout(id),
+    });
+    window.addEventListener("resize", () => resizeController.onResize());
+    window.addEventListener("orientationchange", () => resizeController.onOrientationChange());
+    document.addEventListener("focusout", () => resizeController.onFocusOut(), { capture: true });
     const baseLayers = window.MapLayers.createBaseLayers();
     const overlayLayers = window.MapLayers.createOverlayLayers(map);
 
