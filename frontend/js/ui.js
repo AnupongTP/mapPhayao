@@ -1927,6 +1927,7 @@
       let submitting = false;
       let cancelling = false;
       let closed = false;
+      let unlockViewport = null;
       const currentDetails = () => ({
         name: input.value.trim(), photos,
         cropType: detailInputs.cropType.value,
@@ -1939,6 +1940,7 @@
       const close = (result, photoHandling = "normal") => {
         if (closed) return;
         closed = true;
+        unlockViewport?.();
         backdrop.remove();
         if (photoHandling === "normal") {
           if (!result) addedPhotos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
@@ -2073,6 +2075,7 @@
       modal.append(error, actions);
       backdrop.appendChild(modal);
       document.body.appendChild(backdrop);
+      unlockViewport = window.MapResize?.lockViewportHeight?.(backdrop, window);
       input.focus();
       input.select();
       if (options?.allowPhotos) {
@@ -2880,9 +2883,11 @@
       keep.type = "button";
       proceed.type = "button";
       let closed = false;
+      let unlockViewport = null;
       const finish = (confirmed) => {
         if (closed) return;
         closed = true;
+        unlockViewport?.();
         backdrop.remove();
         previousFocus?.focus?.();
         resolve(confirmed);
@@ -2907,6 +2912,7 @@
       modal.append(heading, description, actions);
       backdrop.appendChild(modal);
       document.body.appendChild(backdrop);
+      unlockViewport = window.MapResize?.lockViewportHeight?.(backdrop, window);
       keep.focus();
     });
   }

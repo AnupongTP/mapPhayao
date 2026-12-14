@@ -51,8 +51,9 @@
     form.append(hint, row, status, actions); dialog.append(title, form);
     dialog.addEventListener("cancel", event => event.preventDefault());
     document.body.append(dialog); dialog.showModal();
+    const unlockViewport = window.MapResize?.lockViewportHeight?.(dialog, window, { freezeTop: true });
     return new Promise(resolve => {
-      const finish = () => { dialog.close(); dialog.remove(); resolve(profile); };
+      const finish = () => { unlockViewport?.(); dialog.close(); dialog.remove(); resolve(profile); };
       const load = async () => {
         retry.hidden = true;
         status.textContent = "กำลังตรวจสอบข้อมูลผู้ใช้งาน…";

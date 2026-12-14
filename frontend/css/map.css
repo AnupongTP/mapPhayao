@@ -3411,3 +3411,11 @@ button.panel-icon-action[hidden] {
 .parcel-outbox-notice { color:#9a3412; }
 .parcel-outbox-sheet button:focus-visible,.parcel-outbox-badge:focus-visible { outline:3px solid #0f766e; outline-offset:2px; }
 .parcel-outbox-sheet button.parcel-outbox-close { width:44px; min-width:44px; height:44px; min-height:44px; padding:0; border:0; background:transparent; color:#dc2626; }
+
+@media (max-width: 700px) {
+  .parcel-sheet-backdrop.is-viewport-locked,
+  .parcel-modal-backdrop.is-viewport-locked { box-sizing: border-box; bottom: auto; height: var(--locked-vh); }
+  .parcel-sheet-backdrop.is-viewport-locked .parcel-sheet { max-height: min(calc(var(--locked-vh) * 0.78), 720px); }
+  .parcel-modal-backdrop.is-viewport-locked .parcel-modal { position: absolute; max-height: min(calc(var(--locked-vh) * 0.78), calc(var(--locked-vh) - 24px)); }
+  .user-profile-dialog.is-viewport-locked { margin: 0 auto; top: var(--locked-top); bottom: auto; max-height: calc(var(--locked-vh) - 32px); }
+}

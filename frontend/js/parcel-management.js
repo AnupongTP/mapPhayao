@@ -157,6 +157,7 @@
     }
     if (sheet.photoEditor?.busy || (sheet.photoEditor?.operationId && !sheet.photoEditCompleted)) return;
     sheet.photoEditor?.dispose();
+    sheet._unlockViewport?.();
     sheet.remove();
     if (lastFocusedElement && typeof lastFocusedElement.focus === "function") {
       lastFocusedElement.focus({ preventScroll: true });
@@ -167,6 +168,7 @@
   function createSheet(id, title) {
     const existing = document.getElementById(id);
     if (existing) {
+      existing._unlockViewport?.();
       existing.remove();
     }
 
@@ -195,6 +197,7 @@
       }
     });
     document.body.appendChild(backdrop);
+    backdrop._unlockViewport = window.MapResize?.lockViewportHeight?.(backdrop, window);
     closeButton.focus({ preventScroll: true });
     return { backdrop, body, closeButton };
   }

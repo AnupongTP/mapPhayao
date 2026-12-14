@@ -57,5 +57,49 @@
     };
   }
 
-  return { isTextEntryElement, createMapResizeController };
+  // Freezes a mobile form container's height (and optionally its top offset) in
+  // px so the on-screen keyboard slides over it instead of resizing it per frame.
+  function lockViewportHeight(element, win, { freezeTop = false } = {}) {
+    if (!element || !win || !win.matchMedia?.("(max-width: 700px)")?.matches) {
+      return () => {};
+    }
+
+    let timer = null;
+    let unlocked = false;
+
+    function apply(remeasure) {
+      if (freezeTop && typeof element.getBoundingClientRect === "function") {
+        if (remeasure) element.classList?.remove?.("is-viewport-locked");
+        element.style?.setProperty?.("--locked-top", `${element.getBoundingClientRect().top}px`);
+      }
+      element.style?.setProperty?.("--locked-vh", `${win.innerHeight}px`);
+      element.classList?.add?.("is-viewport-locked");
+    }
+
+    function onOrientationChange() {
+      if (timer !== null) win.clearTimeout(timer);
+      timer = win.setTimeout(() => {
+        timer = null;
+        if (!unlocked) apply(true);
+      }, 200);
+    }
+
+    apply(false);
+    win.addEventListener?.("orientationchange", onOrientationChange);
+
+    return function unlock() {
+      if (unlocked) return;
+      unlocked = true;
+      if (timer !== null) {
+        win.clearTimeout(timer);
+        timer = null;
+      }
+      win.removeEventListener?.("orientationchange", onOrientationChange);
+      element.classList?.remove?.("is-viewport-locked");
+      element.style?.removeProperty?.("--locked-vh");
+      element.style?.removeProperty?.("--locked-top");
+    };
+  }
+
+  return { isTextEntryElement, createMapResizeController, lockViewportHeight };
 });
