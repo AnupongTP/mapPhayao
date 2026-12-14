@@ -1,6 +1,20 @@
 (function (window, document) {
-  const EXPECTED_LIFF_ID = "2010690813-INkgQOS1";
-  const EXPECTED_LIFF_URL = "https://liff.line.me/2010690813-INkgQOS1";
+  const DEFAULT_EXPECTED_LIFF = {
+    liffId: "2010690813-INkgQOS1",
+    liffUrl: "https://liff.line.me/2010690813-INkgQOS1",
+  };
+  const EXPECTED_LIFF_BY_HOST = {
+    "dev--mapphayaoliff.netlify.app": {
+      liffId: "2010690813-erQIb0bb",
+      liffUrl: "https://liff.line.me/2010690813-erQIb0bb",
+    },
+  };
+  const currentHostname = window.location && window.location.hostname ? window.location.hostname : "";
+  const expectedLiff = Object.prototype.hasOwnProperty.call(EXPECTED_LIFF_BY_HOST, currentHostname)
+    ? EXPECTED_LIFF_BY_HOST[currentHostname]
+    : DEFAULT_EXPECTED_LIFF;
+  const EXPECTED_LIFF_ID = expectedLiff.liffId;
+  const EXPECTED_LIFF_URL = expectedLiff.liffUrl;
   const WITH_LOGIN_ON_EXTERNAL_BROWSER = true;
   const params = new URLSearchParams(window.location.search);
   const enabled = params.get("liff") === "1";
