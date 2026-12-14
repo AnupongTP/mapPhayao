@@ -2560,6 +2560,7 @@
     window.addEventListener("resize", () => resizeController.onResize());
     window.addEventListener("orientationchange", () => resizeController.onOrientationChange());
     document.addEventListener("focusout", () => resizeController.onFocusOut(), { capture: true });
+    window.MapResize.createKeyboardPad({ win: window, doc: document });
     const baseLayers = window.MapLayers.createBaseLayers();
     const overlayLayers = window.MapLayers.createOverlayLayers(map);
 

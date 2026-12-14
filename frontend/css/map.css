@@ -3419,3 +3419,10 @@ button.panel-icon-action[hidden] {
   .parcel-modal-backdrop.is-viewport-locked .parcel-modal { position: absolute; max-height: min(calc(var(--locked-vh) * 0.78), calc(var(--locked-vh) - 24px)); }
   .user-profile-dialog.is-viewport-locked { margin: 0 auto; top: var(--locked-top); bottom: auto; max-height: calc(var(--locked-vh) - 32px); }
 }
+
+@media (max-width: 700px) {
+  .parcel-form-fields.keyboard-pad-active,
+  .parcel-sheet-body.keyboard-pad-active { padding-bottom: calc(14px + var(--keyboard-pad, 0px)); }
+  .parcel-modal.keyboard-pad-active { padding-bottom: calc(16px + env(safe-area-inset-bottom) + var(--keyboard-pad, 0px)); }
+  dialog.user-profile-dialog.keyboard-pad-active { padding-bottom: calc(24px + var(--keyboard-pad, 0px)); }
+}
