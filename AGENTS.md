@@ -192,7 +192,8 @@ Do not use SELECT *.
 Spreadsheet:
 FarmTech
 
-The parcels sheet exact A:P contract is:
+The parcels sheet header contract is A:U.
+A:P keep their original order; Q:U are appended after P.
 
 A user_id
 B display_name
@@ -210,15 +211,37 @@ M LinkImage
 N note
 O created_at
 P updated_at
+Q water_sources
+R water_source_other
+S recorder_role
+T landowner_first_name
+U landowner_last_name
+
+The users sheet header contract is A:F:
+user_id, display_name, created_at, updated_at, first_name, last_name
+
+Header check vs data write in the current code (main cbbbea8; backend code unchanged since e48921b, deployed on Render; checked 2026-12-17 in backend/src/services/googleParcelIntegration.js):
+
+| Code path | Header check | Data write |
+| --- | --- | --- |
+| Parcel mirror writer (create/update with water and owner fields) | parcels!A1:U1 | parcels A:U of each row |
+| Generic row upsert/delete path | parcels!A1:P1; users!A1:F1 | parcels A:P of each row; users A:F |
+
+Before e48921b (Render f497530, until 2026-12-14) the backend checked parcels!A1:P1 and wrote parcels A:P and users A:D only.
+
+The live FarmTech sheet headers parcels!A1:U1 and users!A1:F1 were checked on 2026-11-26 and match this code. They were not rechecked after the e48921b deploy.
 
 Rules:
 - Do not rename, reorder, insert, or rebuild headers silently.
 - Validate the exact header contract and stop/report on mismatch.
+- Add a new column only by appending after U, with explicit approval and a matching code change.
 - Image and LinkImage are aligned JSON arrays.
 - Image[i] must correspond to LinkImage[i].
 - Business-data mirror updates must preserve photo arrays unless explicitly changing photos.
-- Image append to existing row should not overwrite N:P.
+- Image append to existing row should not overwrite N:U.
 - note is mirrored to column N.
+- water_sources (Q) is a JSON array string; water_source_other (R) is free text.
+- recorder_role (S) is owner or officer; landowner names (T:U) are never guessed from the recorder.
 - created_at / updated_at displayed in Sheet use explicit Asia/Bangkok (+07:00) representation.
 - PostgreSQL timestamps remain timestamptz; do not add seven hours in SQL.
 
@@ -561,34 +584,45 @@ Release preparation order should normally be:
 
 Exact order may be adjusted based on deployment mechanics, but never skip review and migration safety.
 
-## 23. Current uncommitted milestone context
+## 23. Current state (checked 2026-12-17)
 
-At the time this draft was prepared, the local working tree contains uncommitted Round 1–3 work:
+Keep three states separate. A change in one does not prove the others.
 
-Round 1:
-- one-time parcel details form
-- max 5 photos
-- note end-to-end
-- Sheet +07:00 timestamp rendering
+### A. Committed on GitHub (main = origin/main = dev = origin/dev = cbbbea8)
 
-Round 2:
-- clientPhotoId
-- deterministic filenames
-- safe upload retry
-- partial-save protection
-- no Drive filename search
+- Round 1–3 are committed in ff466ed (2026-09-26):
+  - one-time parcel details form, max 5 photos, note end-to-end, Sheet +07:00 timestamps
+  - clientPhotoId, deterministic filenames, safe upload retry, partial-save protection, no Drive filename search
+  - durable app.cleanup_jobs queue, atomic delete + enqueue, background Sheet/Drive cleanup with lease/retry/backoff
+- Saved parcel edit form supports note. Saved-parcel photo edit API and frontend script are present since f497530; real-world use needs its own test evidence.
+- e48921b (2026-12-14): parcel water sources, user profile and parcel owner, offline parcel save (IndexedDB outbox, request ledger, 6+ digit parcel codes), drawing tools, save-dialog/UI refinements, SweetAlert2, pg.Pool idle-connection error handler, gap-fill automatic parcel names ("แปลงที่ N" uses the smallest free N; `next_auto_parcel_name_number` is no longer read or updated but the column remains), and the three migration files:
+  - database/migrations/20261113_add_parcel_water_sources.sql
+  - database/migrations/20261113_add_user_profile_parcel_owner.sql
+  - database/migrations/20261114_add_parcel_create_requests.sql
+- 31a085d, 66fa581, cbbbea8 (2026-12-14/15): mobile keyboard handling in frontend/js/map-resize.js — Leaflet `trackResize:false` with a debounced resize controller, sheets/modals locked to px height (`lockViewportHeight`, `--locked-vh`), and `createKeyboardPad` that pads the form scroll container and scrolls the focused field above the keyboard.
+- 0443143: dev LIFF selection by hostname (frontend/liff/liff-config.js, frontend/js/liff-mode.js). a008c97 added a URL-switch spike that cbbbea8 removed again.
+- Not committed on purpose: tests, e2e, docs, helper scripts (see the project's commit rule).
 
-Round 3:
-- durable app.cleanup_jobs queue
-- atomic delete + enqueue
-- background Sheet/Drive cleanup
-- lease/retry/backoff
+### B. Deployed and live database
 
-Also:
-- saved parcel edit form already supports note
-- saved-parcel photo management is intentionally deferred
+- Netlify frontend production: cbbbea8, published manually 2026-12-15. Netlify Auto Publishing stays locked; each production publish costs 15 credits.
+- Netlify branch deploy: branch `dev` → https://dev--mapphayaoliff.netlify.app, opened in LINE through the dev LIFF app 2010690813-erQIb0bb (production LIFF stays 2010690813-INkgQOS1). Branch deploys are free. The dev site uses the production backend and data.
+- Render backend: auto-deploys on commit to `main`. Backend code is unchanged since e48921b, so the live backend runs the e48921b backend. Render CORS_ORIGINS includes the dev origin.
+- Workflow: push to `dev` → test on phone via the dev LIFF → fast-forward `main` → push → publish on Netlify once.
+- Render DB_HOST, DB_PORT, DB_NAME and DB_USER match the Supabase project and database that was checked (compared from settings, not from inside the running process).
+- Live schema already contains the water-source columns, the profile/parcel-owner columns, and app.parcel_create_requests (RLS enabled). Who applied it is not identified: Supabase migration history is empty.
+- Apps Script bridge: the deployed /exec is version 7 = repo commit b75bba5. Repo Code.gs at 57cf863 adds read-timing logs only (no behavior change) and is not deployed; deploy it only to investigate slow photo reads.
 
-Do not assume these changes are committed or deployed until Git/deployment state proves it.
+### C. Local only (uncommitted)
+
+- No uncommitted runtime code as of this check. Uncommitted files are tests, e2e specs/snapshots, docs (including docs/design-system.md), and helper scripts.
+- Two stray files at the repo root contain `less` help output: `and flood raster"` (untracked) and `: update project instructions and ignore backups"` (tracked since de30ed5). Safe to delete; the tracked one needs a commit.
+
+Test status:
+- Latest full mobile E2E (`npm run test:e2e -- --project=mobile-chromium`, Pixel 7 emulation, disposable PostGIS, fake LINE/Google), run for the keyboard and dev-LIFF changes on 2026-12-14/15: 139 passed / 0 failed / 4 skipped (desktop-only).
+- Frontend unit 319/319; backend unit 306 passed, 2 skipped (flood PostGIS).
+- Known intermittent E2E failures, not linked to recent changes: e2e/offlineParcelSave.spec.js beforeEach `ECONNRESET` on PUT /api/parcels/profile, and e2e/savedPhotoEdit.spec.js:777 timeout waiting for `.saved-photo-edit-message`.
+- Real phone in LINE: keyboard handling tested on Android via the dev LIFF and passed. The e48921b features (first-time profile, water sources with Sheet Q:U, edit/delete, offline save per docs/reviews/2026-11-15-offline-parcel-save-manual-check.md) are still not tested on a real phone.
 
 ## 24. Minimum release checks
 
