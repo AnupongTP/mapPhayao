@@ -3412,6 +3412,19 @@ button.panel-icon-action[hidden] {
 .parcel-outbox-sheet button:focus-visible,.parcel-outbox-badge:focus-visible { outline:3px solid #0f766e; outline-offset:2px; }
 .parcel-outbox-sheet button.parcel-outbox-close { width:44px; min-width:44px; height:44px; min-height:44px; padding:0; border:0; background:transparent; color:#dc2626; }
 
+.parcel-outbox-badge[data-tone="sending"] { color:#0f766e; background:#f0fdfa; border-color:#0f766e; }
+.parcel-outbox-badge[data-tone="attention"] { color:#b91c1c; background:#fef2f2; border-color:#fecaca; }
+.parcel-outbox-badge[data-tone="success"] { color:#166534; background:#f0fdf4; border-color:#bbf7d0; }
+.parcel-outbox-card.is-active { border-color:#0f766e; }
+.parcel-outbox-status { display:flex; align-items:center; gap:8px; }
+.parcel-outbox-spinner { display:inline-block; width:12px; height:12px; box-sizing:border-box; border:2px solid #dbe6e1; border-top-color:#0f766e; border-radius:999px; animation:parcel-outbox-spin .8s linear infinite; }
+@keyframes parcel-outbox-spin { to { transform:rotate(360deg); } }
+.parcel-outbox-progress { display:block; width:100%; height:6px; appearance:none; border:0; border-radius:999px; background:#e5e7eb; overflow:hidden; }
+.parcel-outbox-progress::-webkit-progress-bar { background:#e5e7eb; border-radius:999px; }
+.parcel-outbox-progress::-webkit-progress-value { background:#0f766e; border-radius:999px; }
+.parcel-outbox-progress::-moz-progress-bar { background:#0f766e; border-radius:999px; }
+@media (prefers-reduced-motion: reduce) { .parcel-outbox-spinner { animation:none; } }
+
 @media (max-width: 700px) {
   .parcel-sheet-backdrop.is-viewport-locked,
   .parcel-modal-backdrop.is-viewport-locked { box-sizing: border-box; bottom: auto; height: var(--locked-vh); }
