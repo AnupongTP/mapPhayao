@@ -1206,7 +1206,7 @@
       isLoading ? "กำลังตรวจสอบ..." : "ยืนยันตำแหน่ง",
       isLoading ? "spinner" : "confirm",
     );
-    button.querySelector?.(".fa-spinner")?.classList?.add("fa-spin");
+    button.querySelector?.('svg[data-icon="spinner"]')?.classList?.add("ui-icon-spin");
     button.setAttribute("aria-busy", isLoading ? "true" : "false");
     syncMobilePointActionBarVisibility();
   }

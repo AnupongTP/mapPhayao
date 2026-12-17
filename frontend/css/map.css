@@ -3270,7 +3270,7 @@ button.panel-icon-action[hidden] {
     font: 700 15px/1.4 Sarabun, sans-serif;
     box-shadow: var(--map-ui-shadow);
   }
-  .parcel-menu-toggle > .fa-solid { font-size: 18px; }
+  .parcel-menu-toggle > .ui-icon { width: 18px; height: 18px; }
   .parcel-menu-toggle > .parcel-menu-chevron { margin-left: 2px; font-size: 10px; }
   .parcel-draw-control .parcel-menu-toggle[aria-expanded="true"] {
     background: var(--map-ui-accent);
@@ -3298,7 +3298,7 @@ button.panel-icon-action[hidden] {
     white-space: nowrap;
     box-shadow: none;
   }
-  .parcel-draw-menu .panel-button > .fa-solid { width: 20px; color: var(--map-ui-accent); }
+  .parcel-draw-menu .panel-button > .ui-icon { width: 20px; height: 20px; color: var(--map-ui-accent); }
   .parcel-draw-menu .panel-button + .panel-button { border-top: 1px solid #edf2ee; }
   .parcel-draw-menu .panel-button:hover:not(:disabled),
   .parcel-draw-menu .panel-button:active:not(:disabled) { background: var(--map-ui-soft); color: var(--map-ui-accent); }

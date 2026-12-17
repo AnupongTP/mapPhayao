@@ -263,8 +263,24 @@ body {
     @apply rounded-lg;
   }
 
-.fa-solid {
-    @apply shrink-0;
+.ui-icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ui-icon-spin {
+  animation: ui-icon-rotation 1s linear infinite;
+}
+
+@keyframes ui-icon-rotation {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-icon-spin { animation: none; }
 }
 
 @media (max-width: 700px) {
