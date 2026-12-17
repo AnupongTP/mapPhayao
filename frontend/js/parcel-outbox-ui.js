@@ -13,7 +13,7 @@
   function badgeView(rows, activeId) {
     const count = rows.length;
     if (activeId && rows.some(row => row.localId === activeId))
-      return {text:`⟳ กำลังส่ง ${count} แปลง`, tone:'sending'};
+      return {text:`กำลังส่ง ${count} แปลง`, tone:'sending'};
     if (rows.some(row => row.state === 'needs_attention'))
       return {text:`! ต้องตรวจสอบ ${count} แปลง`, tone:'attention'};
     return {text:`รอส่ง ${count} แปลง`, tone:'waiting'};
@@ -197,7 +197,13 @@
         const view = successCount ? {text:`✓ ส่งสำเร็จ ${successCount} แปลง`, tone:'success'}
           : badgeView(rows, sync.getState().activeId);
         badge.hidden = !rows.length && !successCount;
-        badge.textContent = view.text;
+        if (view.tone === 'sending') {
+          const spinner = el('span', 'parcel-outbox-spinner');
+          spinner.setAttribute('aria-hidden', 'true');
+          badge.replaceChildren(spinner, document.createTextNode(view.text));
+        } else {
+          badge.textContent = view.text;
+        }
         badge.dataset.tone = view.tone;
         data.forEach(({item, photos}, index) => {
           if (!item.serverParcel && item.createPayload.geometry) {

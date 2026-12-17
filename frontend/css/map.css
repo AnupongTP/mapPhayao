@@ -43,6 +43,7 @@ body {
   max-width: min(280px, calc(100vw - 24px));
   max-height: 60vh;
   overflow-y: auto;
+  line-height: 1.5;
 }
 
 .mobile-layer-drawer-header,
@@ -58,6 +59,7 @@ body {
   z-index: 1000;
   width: min(390px, calc(100vw - 32px));
   overflow: hidden;
+  line-height: 1.5;
   background: #ffffff;
   border: 1px solid #d6d9de;
   border-radius: 8px;
@@ -155,7 +157,7 @@ body > .mobile-location-launcher:not([hidden]) {
   font: inherit;
   font-size: 14px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.5;
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.32);
 }
 
@@ -176,7 +178,7 @@ body > .mobile-location-launcher:not([hidden]) {
   color: #374151;
   font-size: 12px;
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 1.5;
   text-align: center;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
 }
@@ -198,6 +200,7 @@ body > .mobile-location-launcher:not([hidden]) {
 .panel-content {
   overflow: auto;
   padding: 14px 16px 20px;
+  line-height: 1.5;
 }
 
 .location-status,
@@ -205,7 +208,7 @@ body > .mobile-location-launcher:not([hidden]) {
   margin: 0 0 10px;
   color: #374151;
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .location-instruction {
@@ -238,7 +241,7 @@ body > .mobile-location-launcher:not([hidden]) {
   margin: 10px 0 0;
   color: #374151;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .line-summary-status.is-success {
@@ -287,7 +290,7 @@ body > .mobile-location-launcher:not([hidden]) {
   color: #111827;
   font-size: 16px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.5;
 }
 
 .parcel-result-card-body,
@@ -316,7 +319,7 @@ body > .mobile-location-launcher:not([hidden]) {
   margin: 0;
   color: #374151;
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -534,7 +537,7 @@ body > .mobile-location-launcher:not([hidden]) {
   border-radius: 999px;
   font-size: 13px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.5;
 }
 
 .parcel-suitability-badge.status-s1 {
@@ -574,6 +577,7 @@ body > .mobile-location-launcher:not([hidden]) {
   gap: 14px;
   margin: 0 0 16px;
   overflow: hidden;
+  line-height: 1.5;
   border: 1px solid #d6d9de;
   border-radius: 8px;
   background: #ffffff;
@@ -593,14 +597,14 @@ body > .mobile-location-launcher:not([hidden]) {
   border-radius: 999px;
   font-size: 14px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.5;
 }
 
 .suitability-label {
   color: #111827;
   font-size: 15px;
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .status-not-evaluated {
@@ -684,7 +688,7 @@ body > .mobile-location-launcher:not([hidden]) {
   color: #111827;
   font-size: 13px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.5;
 }
 
 .summary-card-group h4 {
@@ -796,7 +800,7 @@ body > .mobile-location-launcher:not([hidden]) {
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
   color: #111827;
-  font: 13px/1.4 "Sarabun", sans-serif;
+  font: 13px/1.5 "Sarabun", sans-serif;
 }
 
 .hazard-legend-content {
@@ -853,7 +857,7 @@ body > .mobile-location-launcher:not([hidden]) {
   margin: 2px 0 0;
   color: #6b7280;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .saved-parcel-selection-status[hidden] {
@@ -877,7 +881,7 @@ body > .mobile-location-launcher:not([hidden]) {
   background: #ffffff;
   color: #0f172a;
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);
-  font: 600 13px/1.3 "Sarabun", sans-serif;
+  font: 600 13px/1.5 "Sarabun", sans-serif;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
@@ -1027,6 +1031,7 @@ body > .mobile-location-launcher:not([hidden]) {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  line-height: 1.5;
   overscroll-behavior: contain;
   padding: 12px 12px 18px;
   -webkit-overflow-scrolling: touch;
@@ -1054,6 +1059,7 @@ body > .mobile-location-launcher:not([hidden]) {
   gap: 10px;
   min-width: 0;
   overflow-x: hidden;
+  line-height: 1.5;
 }
 
 .parcel-list.temporary-parcel-panel-list {
@@ -1067,7 +1073,7 @@ body > .mobile-location-launcher:not([hidden]) {
   margin: 0;
   color: #6b7280;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .parcel-item {
@@ -1118,6 +1124,7 @@ body > .mobile-location-launcher:not([hidden]) {
   flex: 1 1 auto;
   gap: 4px;
   overflow: hidden;
+  line-height: 1.5;
 }
 
 .parcel-item-main {
@@ -1127,6 +1134,7 @@ body > .mobile-location-launcher:not([hidden]) {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+  line-height: 1.5;
 }
 
 .parcel-item-name {
@@ -1135,6 +1143,7 @@ body > .mobile-location-launcher:not([hidden]) {
   color: #111827;
   font-size: 14px;
   font-weight: 700;
+  line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1152,7 +1161,7 @@ body > .mobile-location-launcher:not([hidden]) {
   overflow: hidden;
   color: #475569;
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 1.5;
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
 }
@@ -1211,6 +1220,7 @@ body > .mobile-location-launcher:not([hidden]) {
   width: min(420px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
+  line-height: 1.5;
   padding: 18px;
   background: #ffffff;
   border-radius: 10px;
@@ -1278,6 +1288,7 @@ body > .mobile-location-launcher:not([hidden]) {
   z-index: 2;
   max-height: 176px;
   overflow-y: auto;
+  line-height: 1.5;
   overscroll-behavior: contain;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
@@ -1306,6 +1317,10 @@ body > .mobile-location-launcher:not([hidden]) {
 
 .parcel-modal input[aria-invalid="true"] {
   border-color: #b91c1c;
+}
+
+.parcel-modal input:not([type="file"]) {
+  line-height: 1.5;
 }
 
 .parcel-water-field {
@@ -1586,6 +1601,7 @@ body > .mobile-location-launcher:not([hidden]) {
     align-items: center;
     justify-content: center;
     width: 100%;
+    line-height: 1.5;
   }
 
   .parcel-modal-backdrop {
@@ -1771,7 +1787,7 @@ body > .mobile-location-launcher:not([hidden]) {
   border-radius: 999px;
   font-size: 14px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.5;
 }
 
 .crop-suitability-summary-label {
@@ -1937,6 +1953,7 @@ body > .mobile-location-launcher:not([hidden]) {
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font: inherit;
+  line-height: 1.5;
 }
 
 .parcel-modal textarea {
@@ -2222,6 +2239,7 @@ button.panel-icon-action[hidden] {
   width: min(430px, calc(100vw - 24px));
   max-height: min(78dvh, 720px);
   overflow: hidden;
+  line-height: 1.5;
   border: 1px solid #d6d9de;
   border-radius: 14px;
   background: #ffffff;
@@ -2247,6 +2265,7 @@ button.panel-icon-action[hidden] {
 .parcel-sheet-body {
   min-height: 0;
   overflow-y: auto;
+  line-height: 1.5;
   padding: 14px;
   -webkit-overflow-scrolling: touch;
 }
@@ -2450,6 +2469,7 @@ button.panel-icon-action[hidden] {
   width: 100%;
   height: 100%;
   padding: 4px;
+  line-height: 1.5;
   text-align: center;
 }
 
@@ -2460,6 +2480,7 @@ button.panel-icon-action[hidden] {
   min-height: 36px;
   color: #475569;
   font-size: 12px;
+  line-height: 1.5;
 }
 
 .saved-photo-edit-loading[hidden] { display: none; }
@@ -2516,13 +2537,14 @@ button.panel-icon-action[hidden] {
   color: #111827;
   font: inherit;
   font-size: 15px;
+  line-height: 1.5;
 }
 
 .parcel-sheet-status {
   margin: 0;
   color: #374151;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .parcel-sheet-status.is-error {
@@ -2549,6 +2571,7 @@ button.panel-icon-action[hidden] {
 .saved-parcel-card {
   display: block;
   overflow: hidden;
+  line-height: 1.5;
   border: 1px solid #d6d9de;
   border-radius: 8px;
   background: #f8fafc;
@@ -2593,6 +2616,7 @@ button.panel-icon-action[hidden] {
   flex: 1 1 auto;
   gap: 4px;
   overflow: hidden;
+  line-height: 1.5;
 }
 
 .saved-parcel-name,
@@ -2609,6 +2633,7 @@ button.panel-icon-action[hidden] {
   color: #111827;
   font-size: 15px;
   font-weight: 700;
+  line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2617,7 +2642,7 @@ button.panel-icon-action[hidden] {
 .saved-parcel-date {
   color: #475569;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .saved-parcel-actions {
@@ -2705,6 +2730,7 @@ button.panel-icon-action[hidden] {
     max-height: none;
     margin: 0;
     overflow: hidden;
+    line-height: 1.5;
     border: 0;
     border-radius: 0 14px 14px 0;
     background: #ffffff;
@@ -2730,15 +2756,15 @@ button.panel-icon-action[hidden] {
     margin: 10px 0;
   }
 
-  .leaflet-control-layers.is-mobile-drawer-open label {
+  #map .leaflet-control-layers.is-mobile-drawer-open label {
     position: relative;
     display: flex;
     width: 100%;
-    min-height: 38px;
+    min-height: 44px;
     align-items: center;
     cursor: pointer;
     font-size: 14px;
-    line-height: 1.35;
+    line-height: 1.5;
     touch-action: manipulation;
     user-select: none;
     -webkit-tap-highlight-color: rgba(15, 118, 110, 0.14);
@@ -2940,7 +2966,7 @@ button.panel-icon-action[hidden] {
     pointer-events: none;
   }
 
-  .mobile-parcel-draw-hint {
+  .mobile-parcel-draw-hud .mobile-parcel-draw-hint {
     position: absolute;
     top: calc(82px + env(safe-area-inset-top));
     left: 50%;
@@ -2954,7 +2980,7 @@ button.panel-icon-action[hidden] {
     color: #ffffff;
     font-size: 13px;
     font-weight: 700;
-    line-height: 1.35;
+    line-height: 1.5;
     text-align: center;
     transform: translateX(-50%);
   }
@@ -3046,7 +3072,7 @@ button.panel-icon-action[hidden] {
     font: inherit;
     font-size: 13px;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 1.5;
   }
 
   .mobile-parcel-draw-actions .mobile-parcel-draw-add {
@@ -3058,6 +3084,7 @@ button.panel-icon-action[hidden] {
   }
   .mobile-parcel-draw-actions .mobile-parcel-draw-action {
     padding: 8px 6px;
+    line-height: 1.5;
     white-space: nowrap;
   }
   .mobile-parcel-draw-actions .mobile-parcel-draw-add:hover:not(:disabled) {
@@ -3169,6 +3196,7 @@ button.panel-icon-action[hidden] {
     background: transparent; color: #ffffff;
     text-shadow: 0 1px 3px #000000, 0 0 4px #000000;
     font: 700 14px Sarabun, sans-serif;
+    line-height: 1.5;
     white-space: nowrap;
   }
   .mobile-parcel-draw-reticle.is-snapped { box-shadow: 0 0 0 4px #f59e0b, 0 4px 14px #0f172a66; }
@@ -3179,6 +3207,7 @@ button.panel-icon-action[hidden] {
     bottom: auto;
     min-height: 40px;
     padding: 7px 10px;
+    line-height: 1.5;
     border: 1px solid #fecaca;
     background: #ffffff;
     color: #b91c1c;
@@ -3294,7 +3323,7 @@ button.panel-icon-action[hidden] {
     border-radius: 8px;
     background: transparent;
     color: var(--map-ui-ink);
-    font: 600 15px/1.4 Sarabun, sans-serif;
+    font: 600 15px/1.5 Sarabun, sans-serif;
     white-space: nowrap;
     box-shadow: none;
   }
@@ -3335,12 +3364,24 @@ button.panel-icon-action[hidden] {
 .user-profile-dialog::backdrop { background:rgba(15,23,42,.55); }
 .user-profile-dialog h2 { font-size:22px; margin:0 0 12px; }
 .user-profile-dialog input, .parcel-owner-field input, .parcel-owner-field select { display:block; width:100%; min-width:0; box-sizing:border-box; padding:10px; min-height:44px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; background:white; color:inherit; }
+.parcel-owner-field input, .parcel-owner-field select { line-height:1.5; }
+.parcel-modal select {
+  line-height:1.5;
+  -webkit-appearance:none;
+  appearance:none;
+  background-color:#fff;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m6 8 4 4 4-4' fill='none' stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.75'/%3E%3C/svg%3E");
+  background-position:right 12px center;
+  background-repeat:no-repeat;
+  background-size:14px 14px;
+  padding-right:36px;
+}
 .parcel-owner-field { min-width:0; padding:12px; border:1px solid #d5e3dd; border-radius:10px; }
 .parcel-owner-name-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; margin-top:10px; }
 .parcel-owner-name-row label { min-width:0; position:relative; display:block; }
 .parcel-owner-field input[readonly] { background:#f1f5f3; }
-.parcel-owner-suggestions { position:absolute; left:0; top:100%; width:min(280px,70vw); max-height:180px; overflow:auto; background:white; border:1px solid #cbd5e1; border-radius:8px; z-index:5; box-shadow:0 4px 12px #0002; }
-.parcel-owner-suggestions button { display:block; text-align:left; width:100%; padding:10px; background:white; border:0; font:inherit; color:inherit; min-height:44px; }
+.parcel-owner-suggestions { position:absolute; left:0; top:100%; width:min(280px,70vw); max-height:180px; overflow:auto; line-height:1.5; background:white; border:1px solid #cbd5e1; border-radius:8px; z-index:5; box-shadow:0 4px 12px #0002; }
+.parcel-owner-suggestions button { display:block; text-align:left; width:100%; padding:10px; background:white; border:0; font:inherit; line-height:1.5; color:inherit; min-height:44px; }
 .parcel-owner-suggestions button[aria-selected="true"], .parcel-owner-suggestions button:hover { background:#e6f3ee; }
 .parcel-owner-suggestions[hidden], .parcel-owner-name-row[hidden] { display:none; }
 
@@ -3397,13 +3438,13 @@ button.panel-icon-action[hidden] {
 }
 
 /* Local outbox controls stay in the parcel control's normal vertical flow. */
-.parcel-outbox-badge { display:block; margin:6px 0 0; max-width:150px; padding:6px 10px; min-height:36px; border:1px solid #fbbf24; border-radius:10px; background:#fffbeb; color:#92400e; font:600 13px/1.4 Sarabun,sans-serif; cursor:pointer; box-shadow:0 2px 8px #0002; }
+.parcel-outbox-badge { display:inline-flex; align-items:center; gap:6px; margin:6px 0 0; max-width:150px; padding:6px 10px; min-height:36px; border:1px solid #fbbf24; border-radius:10px; background:#fffbeb; color:#92400e; font:600 13px/1.4 Sarabun,sans-serif; cursor:pointer; box-shadow:0 2px 8px #0002; }
 .parcel-outbox-badge[hidden],.parcel-outbox-backdrop[hidden] { display:none !important; }
 .parcel-outbox-backdrop { position:fixed; inset:0; z-index:1400; background:#0005; display:flex; align-items:flex-end; justify-content:center; }
 .parcel-outbox-sheet { position:relative; box-sizing:border-box; width:min(100%,520px); max-height:75dvh; overflow:auto; padding:18px 14px max(18px,env(safe-area-inset-bottom)); border-radius:18px 18px 0 0; background:#fff; color:#1f2937; font:14px/1.5 Sarabun,sans-serif; }
 .parcel-outbox-sheet h2 { font-size:18px; margin:0 76px 16px 0; }
 .parcel-outbox-close { position:absolute; top:12px; right:14px; }
-.parcel-outbox-sheet button { min-height:40px; margin:4px; padding:7px 10px; border:1px solid #d1d5db; border-radius:8px; background:#f9fafb; color:#075f4b; font:600 14px Sarabun,sans-serif; cursor:pointer; }
+.parcel-outbox-sheet button { min-height:40px; margin:4px; padding:7px 10px; border:1px solid #d1d5db; border-radius:8px; background:#f9fafb; color:#075f4b; font:600 14px Sarabun,sans-serif; line-height:1.5; cursor:pointer; }
 .parcel-outbox-sheet button:disabled { opacity:.5; cursor:default; }
 .parcel-outbox-card { border:1px solid #fcd34d; border-radius:12px; padding:12px; margin:10px 0; overflow-wrap:anywhere; background:#fffbeb; }
 .parcel-outbox-card h3 { margin:0 0 8px; font-size:16px; }
@@ -3417,7 +3458,8 @@ button.panel-icon-action[hidden] {
 .parcel-outbox-badge[data-tone="success"] { color:#166534; background:#f0fdf4; border-color:#bbf7d0; }
 .parcel-outbox-card.is-active { border-color:#0f766e; }
 .parcel-outbox-status { display:flex; align-items:center; gap:8px; }
-.parcel-outbox-spinner { display:inline-block; width:12px; height:12px; box-sizing:border-box; border:2px solid #dbe6e1; border-top-color:#0f766e; border-radius:999px; animation:parcel-outbox-spin .8s linear infinite; }
+.parcel-outbox-spinner { display:inline-block; flex:0 0 auto; width:16px; height:16px; box-sizing:border-box; border:2.5px solid #dbe6e1; border-top-color:#0f766e; border-radius:999px; animation:parcel-outbox-spin .8s linear infinite; }
+.parcel-outbox-badge[data-tone="sending"] .parcel-outbox-spinner { border-color:#99f6e4; border-top-color:#0f766e; }
 @keyframes parcel-outbox-spin { to { transform:rotate(360deg); } }
 .parcel-outbox-progress { display:block; width:100%; height:6px; appearance:none; border:0; border-radius:999px; background:#e5e7eb; overflow:hidden; }
 .parcel-outbox-progress::-webkit-progress-bar { background:#e5e7eb; border-radius:999px; }
