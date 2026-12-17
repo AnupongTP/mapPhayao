@@ -1431,7 +1431,7 @@
       needsAttention: !saveSummary.parcelSaved,
       partialSuccess: saveSummary.parcelSaved === true && outcome.kind !== "complete",
       message: outcome.kind === "complete" ? "บันทึกข้อมูลแปลงและรูปภาพเรียบร้อยแล้ว"
-        : "เก็บข้อมูลไว้ในเครื่องแล้ว แต่ยังส่งไม่ครบ กรุณาตรวจสอบรายการรอส่ง",
+        : "เก็บข้อมูลไว้ในเครื่องแล้ว แต่ยังส่งไม่ครบ กรุณาตรวจสอบรายการรอบันทึก",
     };
   }
 

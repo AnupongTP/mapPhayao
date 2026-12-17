@@ -1655,7 +1655,7 @@
     });
     content.append(name, data, photos);
     if (summary.parcelSaved !== true) {
-      content.appendChild(createElement("p", "parcel-save-alert-summary-note", "ข้อมูลและรูปภาพยังเก็บไว้ในเครื่อง กรุณาตรวจสอบรายการรอส่งก่อนดำเนินการต่อ"));
+      content.appendChild(createElement("p", "parcel-save-alert-summary-note", "ข้อมูลและรูปภาพยังเก็บไว้ในเครื่อง กรุณาตรวจสอบรายการรอบันทึกก่อนดำเนินการต่อ"));
     }
     if (summary.parcelSaved && summary.succeeded < summary.total) {
       content.appendChild(createElement("p", "parcel-save-alert-summary-note", "ตรวจสอบรูปได้ใน “แปลงของฉัน” ก่อนเพิ่มรูปอีกครั้ง"));

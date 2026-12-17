@@ -11,7 +11,7 @@
   const STATES = new Set(['queued', 'waiting_network', 'waiting_auth', 'validating', 'analyzing', 'creating_parcel', 'uploading_photos', 'retry_wait', 'needs_attention', 'awaiting_confirmation', 'completed']);
   const PAYLOAD_FIELDS = new Set(['geometry', 'parcelName', 'cropType', 'riceVariety', 'plantingDate', 'note', 'waterSources', 'waterSourceOther', 'recorderRole', 'landownerFirstName', 'landownerLastName']);
   const PATCH_FIELDS = new Set(['createPayload', 'createDispatched', 'createDefinitivelyRejected', 'state', 'retryRound', 'retryAt', 'serverParcel', 'mirrorPending', 'lastSafeError']);
-  const PHOTO_FIELDS = new Set(['state', 'attemptCount', 'acknowledgedReference', 'lastSafeError']);
+  const PHOTO_FIELDS = new Set(['state', 'attemptCount', 'lastAttemptAt', 'acknowledgedReference', 'lastSafeError']);
   const PHOTO_STATES = new Set(['pending', 'uploading', 'uploaded', 'ambiguous', 'needs_attention']);
   let connection = null;
   let opening = null;
@@ -124,7 +124,7 @@
       const clientPhotoId = uuid(photo.clientPhotoId);
       if (ids.has(clientPhotoId) || !(photo.blob instanceof root.Blob)) invalid();
       ids.add(clientPhotoId);
-      return { localId: id, clientPhotoId, ordinal, blob: photo.blob, mimeType: photo.blob.type, size: photo.blob.size, state: 'pending', attemptCount: 0, acknowledgedReference: null };
+      return { localId: id, clientPhotoId, ordinal, blob: photo.blob, mimeType: photo.blob.type, size: photo.blob.size, state: 'pending', attemptCount: 0, lastAttemptAt: null, acknowledgedReference: null };
     });
     const now = Date.now();
     const item = { schemaVersion: 1, localId: id, clientRequestId: key, profileUserId: user, createPayload, createdAt: now, updatedAt: now, createDispatched: false, createDefinitivelyRejected: false, state: 'queued', retryRound: 0, retryAt: null, serverParcel: null, leaseOwner: null, leaseUntil: null, lastSafeError: null };
@@ -188,6 +188,7 @@
     const updates = json(changes);
     if ('state' in updates && !PHOTO_STATES.has(updates.state)) invalid();
     if ('attemptCount' in updates && (!Number.isInteger(updates.attemptCount) || updates.attemptCount < 0)) invalid();
+    if ('lastAttemptAt' in updates && updates.lastAttemptAt !== null && (!finite(updates.lastAttemptAt) || updates.lastAttemptAt < 0)) invalid();
     return transaction(['outbox', 'outboxPhotos'], 'readwrite', (tx,done,guard) => owned(tx,id,user,guard,item => {
       fence(item,options);
       const store = tx.objectStore('outboxPhotos'), request = store.get([id,photoId]);
@@ -233,7 +234,7 @@
               return {...old,ordinal,...(old.state === 'needs_attention' ? {state:'pending',lastSafeError:null} : {})};
             }
             if (!selected.blob) invalid();
-            return {localId:id,clientPhotoId:selected.clientPhotoId,ordinal,blob:selected.blob,mimeType:selected.blob.type,size:selected.blob.size,state:'pending',attemptCount:0,acknowledgedReference:null};
+            return {localId:id,clientPhotoId:selected.clientPhotoId,ordinal,blob:selected.blob,mimeType:selected.blob.type,size:selected.blob.size,state:'pending',attemptCount:0,lastAttemptAt:null,acknowledgedReference:null};
           });
           previous.filter(photo => !ids.has(photo.clientPhotoId)).forEach(photo => photos.delete([id,photo.clientPhotoId]));
           rows.forEach(photo => photos.put(photo));

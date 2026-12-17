@@ -13,10 +13,10 @@
   function badgeView(rows, activeId) {
     const count = rows.length;
     if (activeId && rows.some(row => row.localId === activeId))
-      return {text:`กำลังส่ง ${count} แปลง`, tone:'sending'};
+      return {text:`กำลังบันทึก ${count} แปลง`, tone:'sending'};
     if (rows.some(row => row.state === 'needs_attention'))
       return {text:`! ต้องตรวจสอบ ${count} แปลง`, tone:'attention'};
-    return {text:`รอส่ง ${count} แปลง`, tone:'waiting'};
+    return {text:`รอบันทึก ${count} แปลง`, tone:'waiting'};
   }
 
   const uploadedCount = photos => photos.filter(photo =>
@@ -24,6 +24,8 @@
 
   function statusText(item, photos) {
     if (deleted(item)) return 'หยุดส่งรายการนี้แล้ว';
+    if (item.state === 'retry_wait' && photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state)))
+      return 'รอบันทึกรูป · ลองใหม่อัตโนมัติ';
     const labels = {
       queued:'รอคิวส่ง', waiting_network:'รอสัญญาณเน็ต ระบบจะส่งเองเมื่อออนไลน์',
       waiting_auth:'รอยืนยันตัวตน', validating:'กำลังตรวจสอบข้อมูล…',
@@ -104,11 +106,11 @@
     const sheet = el('section', 'parcel-outbox-sheet');
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-modal', 'true');
-    sheet.setAttribute('aria-label', 'รายการรอส่ง');
-    const title = el('h2', null, 'รายการรอส่ง');
+    sheet.setAttribute('aria-label', 'รายการรอบันทึก');
+    const title = el('h2', null, 'รายการรอบันทึก');
     const close = el('button', 'parcel-outbox-close panel-close panel-icon-action panel-close-icon');
-    close.setAttribute('aria-label', 'ปิดรายการรอส่ง');
-    close.title = 'ปิดรายการรอส่ง';
+    close.setAttribute('aria-label', 'ปิดรายการรอบันทึก');
+    close.title = 'ปิดรายการรอบันทึก';
     close.append(root.MapUiIcons.create('close'));
     close.type = 'button';
     const cards = el('div', 'parcel-outbox-cards');
@@ -213,20 +215,22 @@
           }
           const card = el('article', 'parcel-outbox-card');
           card.dataset.localId = item.localId;
-          card.append(el('h3', null, item.serverParcel?.parcelName ||
-            item.createPayload.parcelName || `แปลงรอส่ง ${index + 1}`));
-          if (item.serverParcel?.parcelCode) card.append(el('p', null, item.serverParcel.parcelCode));
-          const savedText = deleted(item) ? 'แปลงนี้ถูกลบแล้ว หยุดส่ง ข้อมูลและรูปภาพยังเก็บไว้ในเครื่อง' : item.serverParcel ? '✓ ข้อมูลและขอบเขตบันทึกแล้ว' :
+          const head = el('div', 'parcel-outbox-card-head');
+          head.append(el('h3', null, item.serverParcel?.parcelName ||
+            item.createPayload.parcelName || `แปลงรอบันทึก ${index + 1}`));
+          const savedText = deleted(item) ? 'แปลงนี้ถูกลบแล้ว หยุดส่ง ข้อมูลและรูปภาพยังเก็บไว้ในเครื่อง' : item.serverParcel ?
+            `${item.serverParcel.parcelCode} · ขอบเขตบันทึกแล้ว ✓` :
             item.createDispatched ? 'บันทึกไว้ในเครื่องแล้ว กำลังตรวจสอบผลการส่ง' : 'บันทึกไว้ในเครื่องแล้ว';
+          const meta = el('p', 'parcel-outbox-meta', savedText);
           const succeeded = uploadedCount(photos);
-          card.append(el('p', null, savedText), el('p', null, photos.length ?
-            `รูปภาพสำเร็จ ${succeeded}/${photos.length} รูป` : 'ไม่มีรูปภาพ'));
+          const progressRow = el('div', 'parcel-outbox-progress-row');
+          progressRow.append(el('span', 'parcel-outbox-photo-count', photos.length ? `รูป ${succeeded}/${photos.length}` : 'ไม่มีรูปภาพ'));
           if (photos.length) {
             const progress = el('progress', 'parcel-outbox-progress');
             progress.max = photos.length;
             progress.value = succeeded;
             progress.setAttribute('aria-label', 'ความคืบหน้าการส่งรูปภาพ');
-            card.append(progress);
+            progressRow.append(progress);
           }
           const active = item.localId === sync.getState().activeId;
           if (active) card.classList.add('is-active');
@@ -237,17 +241,19 @@
             status.append(spinner);
           }
           status.append(document.createTextNode(statusText(item, photos)));
-          card.append(status);
+          progressRow.append(status);
+          card.append(head, meta, progressRow);
           if (active) { cards.append(card); return; }
           if (deleted(item)) { cards.append(card); return; }
           const syncState = sync.getState();
           const busy = !!syncState.activeId || item.leaseUntil > Date.now();
+          const actionButtons = [];
           const add = (text, kind) => {
             const button = el('button', null, text);
             button.type = 'button';
             button.disabled = busy;
             button.addEventListener('click', () => action(item, user, kind));
-            card.append(button);
+            actionButtons.push(button);
           };
           const ambiguous = photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state));
           const unknownCreate = item.createDispatched && !item.serverParcel && !item.createDefinitivelyRejected;
@@ -261,6 +267,12 @@
           const safeRetry = ['retry_wait', 'waiting_network'].includes(item.state) ||
             item.state === 'needs_attention' && item.lastSafeError?.retryable === true;
           if (!ambiguous && !unknownCreate && safeRetry) add('ลองส่งอีกครั้ง', 'retry');
+          if (actionButtons.length === 1) head.append(actionButtons[0]);
+          else if (actionButtons.length > 1) {
+            const actions = el('div', 'parcel-outbox-actions');
+            actions.append(...actionButtons);
+            card.append(actions);
+          }
           cards.append(card);
         });
       } catch (_) {

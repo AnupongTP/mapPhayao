@@ -1,5 +1,6 @@
 (function (window) {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const UNCONFIRMED_PHOTO_GRACE_MS = 120000;
   function failure(code, extra) { return Object.assign(new Error('ไม่สามารถส่งข้อมูลแปลงได้'), { code }, extra); }
   function check(signal) { if (signal?.aborted) throw failure('OUTBOX_CANCELLED', { name: 'AbortError' }); }
   function validParcel(value) { return value && UUID.test(value.id || '') && typeof value.parcelCode === 'string' && /^[A-Za-z0-9_-]+$/.test(value.parcelCode); }
@@ -49,6 +50,16 @@
     const settle = async (kind, code, extra = {}) => {
       await patch({ state: kind, lastSafeError: code, ...extra });
       return { kind, ...(item.serverParcel ? { parcel: item.serverParcel } : {}), saveSummary: saveSummary() };
+    };
+    const scheduleUnconfirmed = async photo => {
+      let lastAttemptAt = photo.lastAttemptAt;
+      if (!Number.isFinite(photo.lastAttemptAt) || photo.lastAttemptAt < 0) {
+        lastAttemptAt = lease.clock();
+        await patchPhoto(photo, { lastAttemptAt });
+      }
+      await patch({ state: 'retry_wait', retryAt: lastAttemptAt + UNCONFIRMED_PHOTO_GRACE_MS,
+        lastSafeError: 'OUTBOX_PHOTO_UNCONFIRMED' });
+      return { kind: 'awaiting_confirmation', ...(item.serverParcel ? { parcel: item.serverParcel } : {}), saveSummary: saveSummary() };
     };
     let postDefinitivelyRejected = false;
     if (item.lastSafeError === 'CREATE_REQUEST_PARCEL_DELETED') {
@@ -115,15 +126,27 @@
         if (['uploading', 'ambiguous', 'uploaded'].includes(photo.state)) {
           await patchPhoto(photo, { state: 'ambiguous' });
           const recovered = await reconcilePhoto(item, photo, context);
-          if (recovered.kind !== 'confirmed') return settle('awaiting_confirmation', 'OUTBOX_PHOTO_UNCONFIRMED');
-          await patchPhoto(photo, { state: 'uploaded', acknowledgedReference: recovered.reference });
-          continue;
+          if (recovered.kind === 'confirmed') {
+            await patchPhoto(photo, { state: 'uploaded', acknowledgedReference: recovered.reference });
+            continue;
+          }
+          const now = lease.clock();
+          if (Number.isFinite(photo.lastAttemptAt) && photo.lastAttemptAt >= 0 &&
+              now - photo.lastAttemptAt >= UNCONFIRMED_PHOTO_GRACE_MS) {
+            await patchPhoto(photo, { state: 'pending' });
+          } else {
+            return scheduleUnconfirmed(photo);
+          }
         }
         const prepared = { file: photo.blob, uploadFile: photo.blob, clientPhotoId: photo.clientPhotoId };
+        let offlineAtStart = false;
         try {
           const image = await window.MapParcelPhotoProcessing.uploadWithRetry(prepared, item.serverParcel.id, photo.ordinal + 1, photos.length,
             () => progress('กำลังส่งรูปภาพแปลง'), { api, signal,
-              beforeAttempt: async () => { await patchPhoto(photo, { state: 'uploading', attemptCount: photo.attemptCount + 1 }); },
+              beforeAttempt: async () => {
+                offlineAtStart = window.navigator?.onLine === false;
+                await patchPhoto(photo, { state: 'uploading', attemptCount: photo.attemptCount + 1, lastAttemptAt: lease.clock() });
+              },
               validateResult: value => { if (!reference(value, expected)) throw failure('OUTBOX_PHOTO_UNCONFIRMED', { ambiguous: true }); },
             });
           check(signal);
@@ -132,8 +155,12 @@
           check(signal);
           if (error.code?.startsWith('OUTBOX_STORAGE') || error.code === 'OUTBOX_LEASE_LOST') throw error;
           if (error.ambiguous === true) {
+            if (error.stage === 'NETWORK_NO_RESPONSE' && offlineAtStart) {
+              await patchPhoto(photo, { state: 'pending' });
+              throw failure('OUTBOX_NETWORK_ERROR', { retryable: true });
+            }
             await patchPhoto(photo, { state: 'ambiguous' });
-            return settle('awaiting_confirmation', 'OUTBOX_PHOTO_UNCONFIRMED');
+            return scheduleUnconfirmed(photo);
           }
           if (error.statusCode === 401) { await patchPhoto(photo, { state: 'pending' }); throw error; }
           await patchPhoto(photo, { state: 'needs_attention' });
