@@ -70,7 +70,14 @@
     dialog.append(connecting);
     document.body.append(dialog);
     dialog.showModal();
-    const unlockViewport = window.MapResize?.lockViewportHeight?.(dialog, window, { freezeTop: true });
+    // The frozen top is measured for the current content; re-measure after every phase
+    // switch (before any focus opens the keyboard) so a taller phase stays on screen.
+    let unlockViewport = null;
+    const relockViewport = () => {
+      unlockViewport?.();
+      unlockViewport = window.MapResize?.lockViewportHeight?.(dialog, window, { freezeTop: true }) || null;
+    };
+    relockViewport();
     const openedAt = Date.now();
     let elapsedTimer = null;
     let previewTimer = null;
@@ -94,6 +101,7 @@
       retry.hidden = true;
       dialog.replaceChildren(connecting);
       dialog.setAttribute("aria-labelledby", connectTitle.id);
+      relockViewport();
       updateElapsed();
       elapsedTimer = setInterval(updateElapsed, 1000);
     };
@@ -105,6 +113,7 @@
       retry.hidden = false;
       dialog.replaceChildren(connecting);
       dialog.setAttribute("aria-labelledby", connectTitle.id);
+      relockViewport();
     };
     const showProfile = ({ focus = true } = {}) => {
       stopElapsed();
@@ -113,6 +122,7 @@
       status.textContent = "";
       dialog.replaceChildren(title, form);
       dialog.setAttribute("aria-labelledby", title.id);
+      relockViewport();
       if (focus) first.input.focus();
     };
     const close = () => {
@@ -120,6 +130,7 @@
       if (previewTimer !== null) clearTimeout(previewTimer);
       previewTimer = null;
       unlockViewport?.();
+      unlockViewport = null;
       dialog.close();
       dialog.remove();
     };
