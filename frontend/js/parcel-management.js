@@ -109,6 +109,7 @@
   let focusedSavedParcelId = null;
   let myParcelsSearchTerm = "";
   let activeListRequest = null;
+  let myParcelsOffline = false;
 
   function createElement(tagName, className, text) {
     const element = document.createElement(tagName);
@@ -133,9 +134,17 @@
     element.hidden = !message;
     element.classList.toggle("is-error", tone === "error");
     element.classList.toggle("is-success", tone === "success");
+    element.classList.toggle("is-warning", tone === "warning");
+  }
+
+  function isTransportError(error) {
+    return !Number.isInteger(error?.statusCode);
   }
 
   function getFriendlyError(error) {
+    if (isTransportError(error)) {
+      return TEXT.loadFailed;
+    }
     if (error && error.statusCode === 401) {
       return TEXT.authRequired;
     }
@@ -157,6 +166,7 @@
     }
     if (sheet.photoEditor?.busy || (sheet.photoEditor?.operationId && !sheet.photoEditCompleted)) return;
     sheet.photoEditor?.dispose();
+    sheet._onClose?.();
     sheet._unlockViewport?.();
     sheet.remove();
     if (lastFocusedElement && typeof lastFocusedElement.focus === "function") {
@@ -647,8 +657,15 @@
         makeButton("รายละเอียด", () => handlers.onAnalyzeParcel?.(parcel, { reuseCachedResult: true })),
       );
       const editActions = createElement("div", "saved-parcel-action-group");
+      const disableWhenOffline = (button) => {
+        if (myParcelsOffline) {
+          button.disabled = true;
+          button.setAttribute("aria-disabled", "true");
+        }
+        return button;
+      };
       editActions.append(
-        makeButton("แก้ไขข้อมูล", () => {
+        disableWhenOffline(makeButton("แก้ไขข้อมูล", () => {
           openEditSheet(parcel, async (updatedParcel) => {
             cachedParcels = cachedParcels.map((item) =>
               item.id === updatedParcel.id ? updatedParcel : item,
@@ -656,13 +673,13 @@
             renderParcelCards(container);
             handlers.onParcelUpdated?.(updatedParcel);
           });
-        }),
-        makeButton(TEXT.editBoundary, () => handlers.onEditBoundary?.(parcel)),
+        })),
+        disableWhenOffline(makeButton(TEXT.editBoundary, () => handlers.onEditBoundary?.(parcel))),
       );
       const secondaryActions = createElement("div", "saved-parcel-action-group saved-parcel-secondary-actions");
       secondaryActions.append(
-        makeButton("วิเคราะห์ใหม่", () => handlers.onAnalyzeParcel?.(parcel)),
-        makeButton("ลบ", () => openDeleteDialog(parcel, container), "parcel-action danger-quiet"),
+        disableWhenOffline(makeButton("วิเคราะห์ใหม่", () => handlers.onAnalyzeParcel?.(parcel))),
+        disableWhenOffline(makeButton("ลบ", () => openDeleteDialog(parcel, container), "parcel-action danger-quiet")),
       );
       actions.append(primaryActions, editActions, secondaryActions);
 
@@ -715,15 +732,30 @@
     }
   }
 
-  async function loadMyParcels(container, status) {
+  function setRefreshLoading(button, icon, loading) {
+    if (!button || !icon) return;
+    button.disabled = loading;
+    if (loading) {
+      button.setAttribute("aria-busy", "true");
+      icon.classList.add("ui-icon-spin");
+    } else {
+      button.removeAttribute("aria-busy");
+      icon.classList.remove("ui-icon-spin");
+    }
+  }
+
+  async function loadMyParcels(container, status, refreshButton, refreshIcon) {
+    setRefreshLoading(refreshButton, refreshIcon, true);
     setStatus(status, TEXT.loading);
-    container.replaceChildren();
+    if (cachedParcels.length) renderParcelCards(container);
+    else container.replaceChildren();
 
     try {
       const result = await requestMyParcels();
       if (!result || result.stale) {
         return;
       }
+      myParcelsOffline = false;
       setStatus(
         status,
         result.layerResult && result.layerResult.skipped > 0 ? TEXT.partialMapLoad : "",
@@ -731,13 +763,32 @@
       );
       renderParcelCards(container);
     } catch (error) {
-      setStatus(status, getFriendlyError(error) || TEXT.loadFailed, "error");
-      container.replaceChildren();
-      const retry = createElement("button", "panel-button secondary", "ลองใหม่");
-      uiIcons.setActionLabel(retry, "ลองใหม่");
-      retry.type = "button";
-      retry.addEventListener("click", () => loadMyParcels(container, status));
-      container.appendChild(retry);
+      if (isTransportError(error)) {
+        myParcelsOffline = window.navigator?.onLine === false;
+        if (cachedParcels.length) {
+          renderParcelCards(container);
+          setStatus(status, myParcelsOffline
+            ? "⚠ ออฟไลน์ · แสดงรายการล่าสุดที่โหลดไว้"
+            : "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ · แสดงรายการล่าสุดที่โหลดไว้", "warning");
+          status.appendChild(createElement("span", "my-parcels-status-detail",
+            "แก้ไขหรือลบได้เมื่อกลับมาออนไลน์"));
+        } else {
+          container.replaceChildren();
+          setStatus(status, myParcelsOffline
+            ? "ออฟไลน์อยู่ ยังโหลดรายการแปลงไม่ได้ ระบบจะโหลดให้เมื่อกลับมาออนไลน์"
+            : "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณากด ⟳ เพื่อลองใหม่", "warning");
+        }
+      } else {
+        myParcelsOffline = false;
+        if (cachedParcels.length) renderParcelCards(container);
+        else container.replaceChildren();
+        const message = [401, 404].includes(error?.statusCode)
+          ? getFriendlyError(error)
+          : "โหลดรายการแปลงไม่สำเร็จ กรุณากด ⟳ เพื่อลองใหม่";
+        setStatus(status, message, "error");
+      }
+    } finally {
+      setRefreshLoading(refreshButton, refreshIcon, false);
     }
   }
 
@@ -749,7 +800,18 @@
     if (window.MapUi && typeof window.MapUi.closeTemporaryParcelPanel === "function") {
       window.MapUi.closeTemporaryParcelPanel();
     }
-    const { body } = createSheet("my-parcels-sheet", TEXT.myParcels);
+    document.getElementById("my-parcels-sheet")?._onClose?.();
+    const { backdrop, body, closeButton } = createSheet("my-parcels-sheet", TEXT.myParcels);
+    const header = closeButton.parentElement;
+    const headerActions = createElement("div", "my-parcels-header-actions");
+    const refreshButton = createElement("button", "panel-close panel-icon-action my-parcels-refresh");
+    const refreshIcon = uiIcons.create("rotate-right");
+    refreshButton.replaceChildren(refreshIcon);
+    refreshButton.type = "button";
+    refreshButton.setAttribute("aria-label", "โหลดรายการใหม่");
+    refreshButton.title = "โหลดรายการใหม่";
+    headerActions.append(refreshButton, closeButton);
+    header.appendChild(headerActions);
     if (options.focusParcelId) {
       focusedSavedParcelId = options.focusParcelId;
       expandedSavedParcelId = options.focusParcelId;
@@ -799,7 +861,21 @@
       body.appendChild(notice);
     }
     body.append(status, searchRow, list);
-    loadMyParcels(list, status);
+    let loadPromise = null;
+    const load = () => {
+      if (loadPromise) return loadPromise;
+      loadPromise = loadMyParcels(list, status, refreshButton, refreshIcon)
+        .finally(() => { loadPromise = null; });
+      return loadPromise;
+    };
+    const onOnline = () => {
+      if (document.getElementById("my-parcels-sheet") === backdrop) void load();
+    };
+    backdrop._onClose = () => window.removeEventListener("online", onOnline);
+    backdrop._reloadMyParcels = load;
+    refreshButton.addEventListener("click", () => { void load(); });
+    window.addEventListener("online", onOnline);
+    void load();
   }
 
   function openDeleteDialog(parcel, listContainer) {
@@ -867,7 +943,9 @@
     const list = document.getElementById("my-parcels-list");
     const status = document.getElementById("my-parcels-status");
     if (list && status) {
-      loadMyParcels(list, status);
+      const load = sheet._reloadMyParcels;
+      if (typeof load === "function") void load();
+      else void loadMyParcels(list, status);
       return true;
     }
     return false;

@@ -1638,7 +1638,10 @@
   function createParcelSaveSummaryContent(summary) {
     const content = createElement("div", "parcel-save-alert-summary");
     if (summary.localOnly) {
-      content.appendChild(createElement("p", null, `รับข้อมูลแปลงและรูปภาพ ${summary.total} รูปไว้ในเครื่องแล้ว ระบบจะตรวจสอบผลและส่งข้อมูลส่วนที่เหลือเมื่อพร้อม`));
+      const message = summary.total > 0
+        ? `แปลงนี้และรูปภาพ ${summary.total} รูปเก็บไว้ในเครื่องเรียบร้อย ระบบจะบันทึกขึ้นเซิร์ฟเวอร์ให้อัตโนมัติ ดูความคืบหน้าได้ที่ป้าย "รอบันทึก" บนแผนที่`
+        : `แปลงนี้เก็บไว้ในเครื่องเรียบร้อย ระบบจะบันทึกขึ้นเซิร์ฟเวอร์ให้อัตโนมัติ ดูความคืบหน้าได้ที่ป้าย "รอบันทึก" บนแผนที่`;
+      content.appendChild(createElement("p", null, message));
       return content;
     }
     const name = createElement("dl", "parcel-save-alert-summary-name");
@@ -1712,7 +1715,7 @@
           ...sharedOptions,
           titleText: editing ? state === "success" ? "บันทึกการแก้ไขสำเร็จ"
             : state === "partial" ? "บันทึกการแก้ไขยังไม่ครบ" : "บันทึกการแก้ไขไม่สำเร็จ"
-            : summary?.localOnly ? "เก็บไว้ในเครื่องแล้ว" : state === "attention" ? "เก็บไว้ในเครื่องแล้ว ต้องตรวจสอบ" : state === "success" ? "บันทึกแปลงสำเร็จ"
+            : summary?.localOnly ? "บันทึกไว้ในเครื่องแล้ว" : state === "attention" ? "บันทึกไว้ในเครื่องแล้ว ต้องตรวจสอบ" : state === "success" ? "บันทึกแปลงสำเร็จ"
             : state === "partial" ? summary && summary.succeeded < summary.total
               ? "บันทึกแปลงแล้ว รูปภาพยังไม่ครบ" : "บันทึกแปลงแล้ว แต่ยังไม่ครบทุกขั้นตอน" : "บันทึกยังไม่สำเร็จ",
           ...(summary ? { html: createParcelSaveSummaryContent(summary) } : { text }),

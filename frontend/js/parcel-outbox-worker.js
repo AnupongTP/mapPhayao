@@ -1,6 +1,6 @@
 (function (window) {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  const UNCONFIRMED_PHOTO_GRACE_MS = 120000;
+  const UNCONFIRMED_PHOTO_GRACE_MS = 60000;
   function failure(code, extra) { return Object.assign(new Error('ไม่สามารถส่งข้อมูลแปลงได้'), { code }, extra); }
   function check(signal) { if (signal?.aborted) throw failure('OUTBOX_CANCELLED', { name: 'AbortError' }); }
   function validParcel(value) { return value && UUID.test(value.id || '') && typeof value.parcelCode === 'string' && /^[A-Za-z0-9_-]+$/.test(value.parcelCode); }
@@ -131,7 +131,7 @@
             continue;
           }
           const now = lease.clock();
-          if (Number.isFinite(photo.lastAttemptAt) && photo.lastAttemptAt >= 0 &&
+          if (!Number.isFinite(photo.lastAttemptAt) || photo.lastAttemptAt < 0 ||
               now - photo.lastAttemptAt >= UNCONFIRMED_PHOTO_GRACE_MS) {
             await patchPhoto(photo, { state: 'pending' });
           } else {

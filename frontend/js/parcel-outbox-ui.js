@@ -22,8 +22,18 @@
   const uploadedCount = photos => photos.filter(photo =>
     photo.state === 'uploaded' && photo.acknowledgedReference).length;
 
-  function statusText(item, photos) {
+  function formatCountdown(ms) {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    if (seconds < 60) return `${seconds} วิ`;
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} นาที`;
+  }
+
+  function statusText(item, photos, now = Date.now()) {
     if (deleted(item)) return 'หยุดส่งรายการนี้แล้ว';
+    if (item.state === 'retry_wait' && Number.isFinite(item.retryAt) && item.retryAt > now) {
+      const ambiguous = photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state));
+      return `${ambiguous ? 'ส่งรูปอีกครั้งใน' : 'ลองใหม่อัตโนมัติใน'} ${formatCountdown(item.retryAt - now)}`;
+    }
     if (item.state === 'retry_wait' && photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state)))
       return 'รอบันทึกรูป · ลองใหม่อัตโนมัติ';
     const labels = {
@@ -93,6 +103,7 @@
   function mount({map, store, sync, getCurrentUser, onEditQueue,
     subscribe = root.MapParcelOutboxActions?.onChange}) {
     let dead = false, generation = 0, actor = null, open = false;
+    let countdownInterval = null, countdownRows = [];
     let previousIds = new Set(), completedIds = new Set(), successTimer = null, successCount = 0;
     const menu = document.querySelector('.parcel-menu-toggle');
     if (!menu) throw Error('Parcel menu required');
@@ -122,9 +133,31 @@
     const outlines = root.L.layerGroup().addTo(map);
     const current = user => !dead && getCurrentUser()?.userId === user;
 
+    function clearCountdown() {
+      if (countdownInterval !== null) clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+
+    function startCountdown() {
+      if (!open || dead || countdownInterval !== null || !countdownRows.some(row => row.retryAt > Date.now())) return;
+      const user = actor;
+      countdownInterval = setInterval(() => {
+        if (!open || !current(user)) { clearCountdown(); return; }
+        const now = Date.now();
+        if (countdownRows.some(row => row.retryAt <= now)) {
+          clearCountdown();
+          countdownRows = [];
+          void render();
+          return;
+        }
+        for (const row of countdownRows) row.node.textContent = statusText(row.item, row.photos, now);
+      }, 1000);
+    }
+
     function show(value) {
       open = value;
       backdrop.hidden = !value;
+      if (!value) clearCountdown();
       badge.setAttribute('aria-expanded', String(value));
       if (value) close.focus(); else badge.focus();
     }
@@ -161,6 +194,8 @@
     }
 
     async function render() {
+      clearCountdown();
+      countdownRows = [];
       const version = ++generation, user = getCurrentUser()?.userId;
       if (actor !== user) {
         actor = user;
@@ -240,7 +275,11 @@
             spinner.setAttribute('aria-hidden', 'true');
             status.append(spinner);
           }
-          status.append(document.createTextNode(statusText(item, photos)));
+          const now = Date.now();
+          const statusNode = document.createTextNode(statusText(item, photos, active ? Infinity : now));
+          status.append(statusNode);
+          if (!active && item.state === 'retry_wait' && Number.isFinite(item.retryAt) && item.retryAt > now)
+            countdownRows.push({node:statusNode, item, photos, retryAt:item.retryAt});
           progressRow.append(status);
           card.append(head, meta, progressRow);
           if (active) { cards.append(card); return; }
@@ -275,6 +314,7 @@
           }
           cards.append(card);
         });
+        startCountdown();
       } catch (_) {
         if (version === generation && current(user)) notice.textContent = 'อ่านคิวในเครื่องไม่ได้ กรุณาลองใหม่';
       }
@@ -296,6 +336,7 @@
     function destroy() {
       if (dead) return;
       dead = true;
+      clearCountdown();
       if (successTimer !== null) clearTimeout(successTimer);
       ++generation;
       unsubscribe?.();
@@ -312,5 +353,5 @@
     render();
     return Object.freeze({render, destroy});
   }
-  root.MapParcelOutboxUi = Object.freeze({mount, badgeView, statusText});
+  root.MapParcelOutboxUi = Object.freeze({mount, badgeView, statusText, formatCountdown});
 })(window);

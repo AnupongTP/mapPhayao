@@ -2262,6 +2262,10 @@ button.panel-icon-action[hidden] {
   font-weight: 700;
 }
 
+#my-parcels-sheet .parcel-sheet-header > h2 { flex: 1 1 auto; min-width: 0; }
+.my-parcels-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+#my-parcels-sheet .my-parcels-refresh { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; }
+
 .parcel-sheet-body {
   min-height: 0;
   overflow-y: auto;
@@ -2558,8 +2562,14 @@ button.panel-icon-action[hidden] {
 
 .parcel-sheet-status.is-warning {
   color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fbbf24;
+  border-radius: 8px;
+  padding: 8px 10px;
   font-weight: 700;
 }
+
+#my-parcels-status .my-parcels-status-detail { display: block; font-weight: 400; }
 
 .parcel-sheet-actions,
 .saved-parcel-actions {
@@ -3363,7 +3373,21 @@ button.panel-icon-action[hidden] {
 .user-profile-dialog { width:min(400px,calc(100vw - 32px)); box-sizing:border-box; border:0; border-radius:16px; padding:24px; color:#183b32; font:16px/1.6 Sarabun,sans-serif; max-height:calc(100dvh - 32px); overflow:auto; }
 .user-profile-dialog::backdrop { background:rgba(15,23,42,.55); }
 .user-profile-dialog h2 { font-size:22px; margin:0 0 12px; }
+.user-profile-dialog .user-profile-connecting { display:grid; justify-items:center; gap:12px; padding:8px 0; text-align:center; }
+.user-profile-dialog .user-profile-connecting h2 { margin:0; font-size:20px; line-height:1.5; }
+.user-profile-dialog .user-profile-connecting .parcel-outbox-spinner { width:32px; height:32px; border-width:3px; }
+.user-profile-dialog .user-profile-elapsed { display:grid; gap:4px; margin:0; color:#64748b; font-size:14px; }
+.user-profile-dialog .user-profile-wake-note { color:#64748b; font-size:12px; }
+.user-profile-dialog form { display:grid; gap:12px; margin:0; }
+.user-profile-dialog label { display:grid; gap:6px; color:#374151; font-size:14px; font-weight:700; }
+.user-profile-dialog .parcel-owner-name-row { grid-template-columns:minmax(0,1fr); gap:12px; margin-top:0; }
+.user-profile-dialog .user-profile-hint { margin:0; color:#64748b; }
+.user-profile-dialog .user-profile-save-status { margin:0; }
+.user-profile-dialog .user-profile-actions { margin-top:0; }
+.user-profile-dialog .user-profile-actions .panel-button { width:100%; min-height:44px; }
+.user-profile-dialog .user-profile-preview-note { margin:0; color:#64748b; font-size:13px; text-align:center; }
 .user-profile-dialog input, .parcel-owner-field input, .parcel-owner-field select { display:block; width:100%; min-width:0; box-sizing:border-box; padding:10px; min-height:44px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; background:white; color:inherit; }
+.user-profile-dialog input:focus-visible { outline:3px solid #99f6e4; outline-offset:2px; border-color:#0d9488; }
 .parcel-owner-field input, .parcel-owner-field select { line-height:1.5; }
 .parcel-modal select {
   line-height:1.5;

@@ -66,6 +66,14 @@
           background: #fffbeb; border-color: #fbbf24; color: #92400e;
         }
         #dev-network-toggle:focus-visible { outline: 3px solid #99f6e4; outline-offset: 2px; }
+        #dev-profile-preview {
+          position: fixed; top: calc(52px + env(safe-area-inset-top)); left: 50%;
+          transform: translateX(-50%); z-index: 4000; border-radius: 999px;
+          padding: 6px 12px; min-height: 36px; font: 600 13px/1.4 Sarabun, sans-serif;
+          background: #ffffff; border: 1px solid #0f766e; color: #0f766e;
+          box-shadow: 0 3px 12px rgba(15,40,31,.18); cursor: pointer;
+        }
+        #dev-profile-preview:focus-visible { outline: 3px solid #99f6e4; outline-offset: 2px; }
       `;
       doc.head.appendChild(style);
       const button = doc.createElement("button");
@@ -82,6 +90,15 @@
       });
       update();
       doc.body.appendChild(button);
+
+      const preview = doc.createElement("button");
+      preview.type = "button";
+      preview.id = "dev-profile-preview";
+      preview.textContent = "👤 ดูหน้าผู้ใช้ใหม่";
+      preview.addEventListener("click", function () {
+        win.MapUserProfile?.previewNewUser?.();
+      });
+      doc.body.appendChild(preview);
     }
 
     if (doc.body) mount();

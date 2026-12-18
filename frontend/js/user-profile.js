@@ -26,58 +26,152 @@
     label.append(input);
     return { label, input };
   }
-  async function ensure() {
+  function createProfileDialog({ preview = false } = {}) {
     // Native modal keeps pointer and keyboard interaction out of the map until ready.
     const dialog = element("dialog", null, "user-profile-dialog");
-    const title = element("h2", "ข้อมูลผู้ใช้งาน");
-    title.id = "user-profile-title";
-    dialog.setAttribute("aria-labelledby", title.id);
+    const connecting = element("section", null, "user-profile-connecting");
+    const spinner = element("span", null, "parcel-outbox-spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    const connectTitle = element("h2", "กำลังเชื่อมต่อ FarmTech…");
+    connectTitle.id = "user-profile-connect-title";
+    const elapsed = element("p", null, "user-profile-elapsed");
+    elapsed.hidden = true;
+    const elapsedText = element("span");
+    const elapsedHint = element("span", "ครั้งแรกของวันอาจใช้เวลาถึง 1 นาที", "user-profile-wake-note");
+    elapsed.append(elapsedText, elapsedHint);
+    const retry = element("button", "ลองอีกครั้ง", "panel-button secondary");
+    retry.type = "button";
+    retry.hidden = true;
+    connecting.append(spinner, connectTitle, elapsed, retry);
+
+    const title = element("h2", "ยินดีต้อนรับสู่ FarmTech");
+    title.id = "user-profile-new-title";
     const form = element("form");
-    const hint = element("p", "กรอกชื่อ–นามสกุลของคุณ เพื่อระบุผู้บันทึกข้อมูล");
+    const hint = element("p", "กรอกชื่อ–นามสกุลครั้งเดียว ใช้ระบุผู้บันทึกข้อมูลแปลง", "user-profile-hint");
     const row = element("div", null, "parcel-owner-name-row");
     const first = nameInput("ชื่อ *", "firstName");
     const last = nameInput("นามสกุล *", "lastName");
     first.input.autocomplete = "given-name"; last.input.autocomplete = "family-name";
     row.append(first.label, last.label);
-    const status = element("p", "กำลังตรวจสอบข้อมูลผู้ใช้งาน…");
+    const status = element("p", "", "user-profile-save-status");
     status.setAttribute("role", "status");
+    const note = element("p", "โหมดตัวอย่าง (dev) — ไม่บันทึกข้อมูล", "user-profile-preview-note");
     const submit = element("button", "บันทึกและเริ่มใช้งาน", "panel-button");
     submit.type = "submit";
-    const retry = element("button", "ลองอีกครั้ง", "panel-button secondary");
-    retry.type = "button"; retry.hidden = true;
-    row.hidden = true; submit.hidden = true;
     const actions = element("div", null, "user-profile-actions");
-    actions.append(retry, submit);
-    form.append(hint, row, status, actions); dialog.append(title, form);
+    actions.append(submit);
+    form.append(hint, row, status);
+    if (preview) form.append(note);
+    form.append(actions);
+
+    dialog.setAttribute("aria-labelledby", connectTitle.id);
     dialog.addEventListener("cancel", event => event.preventDefault());
-    document.body.append(dialog); dialog.showModal();
+    connecting.hidden = false;
+    dialog.append(connecting);
+    document.body.append(dialog);
+    dialog.showModal();
     const unlockViewport = window.MapResize?.lockViewportHeight?.(dialog, window, { freezeTop: true });
+    const openedAt = Date.now();
+    let elapsedTimer = null;
+    let previewTimer = null;
+
+    const stopElapsed = () => {
+      if (elapsedTimer !== null) clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    };
+    const updateElapsed = () => {
+      const seconds = Math.max(0, Math.floor((Date.now() - openedAt) / 1000));
+      if (seconds < 5) return;
+      elapsed.hidden = false;
+      elapsedText.textContent = `เซิร์ฟเวอร์กำลังเริ่มทำงาน (${seconds} วิ) `;
+    };
+    const startConnecting = () => {
+      stopElapsed();
+      spinner.hidden = false;
+      connectTitle.textContent = "กำลังเชื่อมต่อ FarmTech…";
+      elapsed.hidden = true;
+      elapsedText.textContent = "";
+      retry.hidden = true;
+      dialog.replaceChildren(connecting);
+      dialog.setAttribute("aria-labelledby", connectTitle.id);
+      updateElapsed();
+      elapsedTimer = setInterval(updateElapsed, 1000);
+    };
+    const showError = () => {
+      stopElapsed();
+      spinner.hidden = true;
+      elapsed.hidden = true;
+      connectTitle.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาตรวจสอบสัญญาณแล้วลองอีกครั้ง";
+      retry.hidden = false;
+      dialog.replaceChildren(connecting);
+      dialog.setAttribute("aria-labelledby", connectTitle.id);
+    };
+    const showProfile = ({ focus = true } = {}) => {
+      stopElapsed();
+      first.input.value = preview ? "" : profile?.firstName || "";
+      last.input.value = preview ? "" : profile?.lastName || "";
+      status.textContent = "";
+      dialog.replaceChildren(title, form);
+      dialog.setAttribute("aria-labelledby", title.id);
+      if (focus) first.input.focus();
+    };
+    const close = () => {
+      stopElapsed();
+      if (previewTimer !== null) clearTimeout(previewTimer);
+      previewTimer = null;
+      unlockViewport?.();
+      dialog.close();
+      dialog.remove();
+    };
+
+    return { dialog, form, first, last, status, submit, retry, startConnecting, showError, showProfile, close,
+      setPreviewTimer(callback) { previewTimer = setTimeout(callback, 2000); } };
+  }
+
+  function ensure() {
     return new Promise(resolve => {
-      const finish = () => { unlockViewport?.(); dialog.close(); dialog.remove(); resolve(profile); };
+      const session = createProfileDialog();
+      const finish = () => { session.close(); resolve(profile); };
       const load = async () => {
-        retry.hidden = true;
-        status.textContent = "กำลังตรวจสอบข้อมูลผู้ใช้งาน…";
+        session.startConnecting();
         try {
           accept((await window.MapApi.getUserProfile()).profile);
           if (profile.complete) { finish(); return; }
-          first.input.value = profile.firstName; last.input.value = profile.lastName;
-          row.hidden = false; submit.hidden = false; status.textContent = ""; first.input.focus();
+          session.showProfile();
         } catch {
-          reset(); status.textContent = "ตรวจสอบข้อมูลผู้ใช้งานไม่สำเร็จ กรุณาลองอีกครั้ง"; retry.hidden = false;
+          reset();
+          session.showError();
         }
       };
-      retry.addEventListener("click", load);
-      form.addEventListener("submit", async event => {
+      session.retry.addEventListener("click", load);
+      session.form.addEventListener("submit", async event => {
         event.preventDefault();
-        if (submit.disabled || !form.reportValidity()) return;
-        submit.disabled = true; status.textContent = "กำลังบันทึกข้อมูลผู้ใช้งาน…";
+        if (session.submit.disabled || !session.form.reportValidity()) return;
+        session.submit.disabled = true; session.status.textContent = "กำลังบันทึกข้อมูลผู้ใช้งาน…";
         try {
-          accept((await window.MapApi.saveUserProfile({ firstName: first.input.value.trim(), lastName: last.input.value.trim() })).profile);
+          accept((await window.MapApi.saveUserProfile({ firstName: session.first.input.value.trim(), lastName: session.last.input.value.trim() })).profile);
           finish();
-        } catch { status.textContent = "บันทึกไม่สำเร็จ กรุณาตรวจข้อมูลและลองอีกครั้ง"; }
-        finally { submit.disabled = false; }
+        } catch { session.status.textContent = "บันทึกไม่สำเร็จ กรุณาตรวจข้อมูลและลองอีกครั้ง"; }
+        finally { session.submit.disabled = false; }
       });
       void load();
+    });
+  }
+
+  function previewNewUser() {
+    if (window.DevNetworkToggle?.isToggleEnabled(window.location.hostname, window.location.search) !== true) return null;
+    return new Promise(resolve => {
+      const session = createProfileDialog({ preview: true });
+      session.startConnecting();
+      session.setPreviewTimer(() => session.showProfile({ focus: false }));
+      session.form.addEventListener("submit", event => {
+        event.preventDefault();
+        session.first.input.value = session.first.input.value.trim();
+        session.last.input.value = session.last.input.value.trim();
+        if (session.submit.disabled || !session.form.reportValidity()) return;
+        session.close();
+        resolve(null);
+      });
     });
   }
   function createOwnerField(initial = {}) {
@@ -162,5 +256,5 @@
     suggestions.push(item);
   }
   const ownerName = parcel => [parcel?.landownerFirstName, parcel?.landownerLastName].filter(Boolean).join(" ") || "ยังไม่ระบุ";
-  window.MapUserProfile = { ensure, createOwnerField, remember, ownerName, reset, getVerifiedSnapshot };
+  window.MapUserProfile = { ensure, previewNewUser, createOwnerField, remember, ownerName, reset, getVerifiedSnapshot };
 })(window, document);
