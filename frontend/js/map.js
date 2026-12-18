@@ -2560,7 +2560,10 @@
     window.addEventListener("resize", () => resizeController.onResize());
     window.addEventListener("orientationchange", () => resizeController.onOrientationChange());
     document.addEventListener("focusout", () => resizeController.onFocusOut(), { capture: true });
-    window.MapResize.createKeyboardPad({ win: window, doc: document });
+    // TEMPORARY dev-only A/B switch (see dev-network-toggle.js isKeyboardPadDisabled).
+    if (!window.DevNetworkToggle?.isKeyboardPadDisabled?.(window)) {
+      window.MapResize.createKeyboardPad({ win: window, doc: document });
+    }
     const baseLayers = window.MapLayers.createBaseLayers();
     const overlayLayers = window.MapLayers.createOverlayLayers(map);
 
