@@ -220,7 +220,7 @@ U landowner_last_name
 The users sheet header contract is A:F:
 user_id, display_name, created_at, updated_at, first_name, last_name
 
-Header check vs data write in the current code (main cbbbea8; backend code unchanged since e48921b, deployed on Render; checked 2026-12-17 in backend/src/services/googleParcelIntegration.js):
+Header check vs data write in the current code (main a333f6e; backend code unchanged since e48921b, deployed on Render; checked 2026-12-17 in backend/src/services/googleParcelIntegration.js):
 
 | Code path | Header check | Data write |
 | --- | --- | --- |
@@ -584,11 +584,11 @@ Release preparation order should normally be:
 
 Exact order may be adjusted based on deployment mechanics, but never skip review and migration safety.
 
-## 23. Current state (checked 2026-12-17)
+## 23. Current state (checked 2026-12-18)
 
 Keep three states separate. A change in one does not prove the others.
 
-### A. Committed on GitHub (main = origin/main = dev = origin/dev = cbbbea8)
+### A. Committed on GitHub (main = origin/main = dev = origin/dev = a333f6e)
 
 - Round 1–3 are committed in ff466ed (2026-09-26):
   - one-time parcel details form, max 5 photos, note end-to-end, Sheet +07:00 timestamps
@@ -601,11 +601,19 @@ Keep three states separate. A change in one does not prove the others.
   - database/migrations/20261114_add_parcel_create_requests.sql
 - 31a085d, 66fa581, cbbbea8 (2026-12-14/15): mobile keyboard handling in frontend/js/map-resize.js — Leaflet `trackResize:false` with a debounced resize controller, sheets/modals locked to px height (`lockViewportHeight`, `--locked-vh`), and `createKeyboardPad` that pads the form scroll container and scrolls the focused field above the keyboard.
 - 0443143: dev LIFF selection by hostname (frontend/liff/liff-config.js, frontend/js/liff-mode.js). a008c97 added a URL-switch spike that cbbbea8 removed again.
+- a7d2b18 → a333f6e (2026-12-17/18), frontend only, no backend or migration change:
+  - fe232ea: dev-only network toggle (frontend/js/dev-network-toggle.js). It is active only on `dev--mapphayaoliff.netlify.app` or on localhost with `?devnet=1`, and also adds a dev-only "ดูหน้าผู้ใช้ใหม่" preview button that never calls the profile API.
+  - a94ce63, 5fa47c9, fae3e39: offline outbox UI. The badge and sheet now say "รอบันทึก" / "กำลังบันทึก". The card has 3 rows, and the countdown shows the next automatic retry.
+  - Unconfirmed photo resend: an ambiguous outbox photo whose Sheet lookup fails is resent with the SAME clientPhotoId after a 60 s grace (`UNCONFIRMED_PHOTO_GRACE_MS`). Rows without `lastAttemptAt` resend at once. A fetch failure that started while `navigator.onLine === false` is treated as not sent. The backend Sheet preflight keeps the resend from duplicating a registered photo. The residual risk of an orphan Drive file was accepted.
+  - 13e1f96, b94f1db: soft-solid SVG icon set; Thai stacked marks line-height 1.5; spinning sending badge.
+  - fae3e39, cfd549d: startup "กำลังเชื่อมต่อ FarmTech…" card with elapsed seconds while Render wakes. frontend/js/server-wake.js sends one `/api/health` request at load. The new-user profile form is stacked, and the dialog re-measures its viewport lock after every phase switch.
+  - fae3e39: "แปลงของฉัน" keeps the cached list on failure and never shows the raw "Failed to fetch". It has a ⟳ refresh icon and disables edit, boundary, re-analyze and delete while offline. It reloads automatically on `online`.
+  - a19245e/8a36251 were temporary keyboard experiments; a333f6e removed them.
 - Not committed on purpose: tests, e2e, docs, helper scripts (see the project's commit rule).
 
 ### B. Deployed and live database
 
-- Netlify frontend production: cbbbea8, published manually 2026-12-15. Netlify Auto Publishing stays locked; each production publish costs 15 credits.
+- Netlify frontend production: a333f6e, published manually 2026-12-18. Netlify Auto Publishing stays locked; each production publish costs 15 credits.
 - Netlify branch deploy: branch `dev` → https://dev--mapphayaoliff.netlify.app, opened in LINE through the dev LIFF app 2010690813-erQIb0bb (production LIFF stays 2010690813-INkgQOS1). Branch deploys are free. The dev site uses the production backend and data.
 - Render backend: auto-deploys on commit to `main`. Backend code is unchanged since e48921b, so the live backend runs the e48921b backend. Render CORS_ORIGINS includes the dev origin.
 - Workflow: push to `dev` → test on phone via the dev LIFF → fast-forward `main` → push → publish on Netlify once.
@@ -616,12 +624,15 @@ Keep three states separate. A change in one does not prove the others.
 ### C. Local only (uncommitted)
 
 - No uncommitted runtime code as of this check. Uncommitted files are tests, e2e specs/snapshots, docs (including docs/design-system.md), and helper scripts.
-- Two stray files at the repo root contain `less` help output: `and flood raster"` (untracked) and `: update project instructions and ignore backups"` (tracked since de30ed5). Safe to delete; the tracked one needs a commit.
 
 Test status:
-- Latest full mobile E2E (`npm run test:e2e -- --project=mobile-chromium`, Pixel 7 emulation, disposable PostGIS, fake LINE/Google), run for the keyboard and dev-LIFF changes on 2026-12-14/15: 139 passed / 0 failed / 4 skipped (desktop-only).
-- Frontend unit 319/319; backend unit 306 passed, 2 skipped (flood PostGIS).
-- Known intermittent E2E failures, not linked to recent changes: e2e/offlineParcelSave.spec.js beforeEach `ECONNRESET` on PUT /api/parcels/profile, and e2e/savedPhotoEdit.spec.js:777 timeout waiting for `.saved-photo-edit-message`.
+- Latest full mobile E2E (`npm run test:e2e -- --project=mobile-chromium`, Pixel 7 emulation, disposable PostGIS, fake LINE/Google), run for the a333f6e release on 2026-12-18: 145 passed / 3 failed / 4 skipped.
+  - Two of the failures were stale selectors in e2e/parcelPhotos.spec.js: `.panel-close` first now hits the ⟳ button; the selector is now `.panel-close-icon`. The rerun passed 9/9.
+  - e2e/autoParcelNaming.spec.js:130 failed once and passed on rerun (6/6).
+  - The hazard-legend snapshot in e2e/workflows.spec.js was updated for the b94f1db line-height change.
+- Frontend unit 360/360; backend unit 306 passed, 2 skipped (flood PostGIS; backend unchanged).
+- Known intermittent E2E failures, not linked to recent changes: e2e/offlineParcelSave.spec.js beforeEach `ECONNRESET` on PUT /api/parcels/profile, e2e/savedPhotoEdit.spec.js:777 timeout waiting for `.saved-photo-edit-message`, and e2e/autoParcelNaming.spec.js:130.
+- Real phone in LINE (dev LIFF, Android, 2026-12-18): passed for the outbox resend after an offline flap, the countdown, the connecting card after Render idle, the centered new-user form with the keyboard, and my-parcels offline state. Opening the keyboard still causes a ~0.5 s page jump: A/B clips showed it is the WebView's native visual-viewport pan, not createKeyboardPad, and the user kept the default viewport mode.
 - Real phone in LINE: keyboard handling tested on Android via the dev LIFF and passed. The e48921b features (first-time profile, water sources with Sheet Q:U, edit/delete, offline save per docs/reviews/2026-11-15-offline-parcel-save-manual-check.md) are still not tested on a real phone.
 
 ## 24. Minimum release checks
