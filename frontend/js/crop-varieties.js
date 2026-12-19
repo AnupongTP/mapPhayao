@@ -3,8 +3,8 @@
 
   // Starter names for data entry, not recommendations for a field or a province.
   const varieties = {
-    rice: ["ขาวดอกมะลิ 105", "พิษณุโลก 2", "สันป่าตอง 1", "กข-แม่โจ้ 2"],
-    maize: ["นครสวรรค์ 3", "นครสวรรค์ 5"],
+    rice: ["น่าน 59", "ขาวดอกมะลิ 105", "พิษณุโลก 2", "สันป่าตอง 1", "กข-แม่โจ้ 2"],
+    maize: ["UP 242", "UP 227", "นครสวรรค์ 3", "นครสวรรค์ 5"],
   };
   const sources = [
     "https://service.ldd.go.th/lpd/node_modules/img/Landusedistrict/2567/r07_pyo_01.pdf",

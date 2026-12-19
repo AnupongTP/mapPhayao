@@ -37,7 +37,7 @@
     const elapsed = element("p", null, "user-profile-elapsed");
     elapsed.hidden = true;
     const elapsedText = element("span");
-    const elapsedHint = element("span", "ครั้งแรกของวันอาจใช้เวลาถึง 1 นาที", "user-profile-wake-note");
+    const elapsedHint = element("span", "ครั้งแรกหลังไม่มีคนใช้นาน อาจใช้เวลา 1–3 นาที", "user-profile-wake-note");
     elapsed.append(elapsedText, elapsedHint);
     const retry = element("button", "ลองอีกครั้ง", "panel-button secondary");
     retry.type = "button";
@@ -78,13 +78,19 @@
       unlockViewport = window.MapResize?.lockViewportHeight?.(dialog, window, { freezeTop: true }) || null;
     };
     relockViewport();
-    const openedAt = Date.now();
+    let openedAt = Date.now();
     let elapsedTimer = null;
     let previewTimer = null;
+    let retryTimer = null;
+    let closed = false;
 
     const stopElapsed = () => {
       if (elapsedTimer !== null) clearInterval(elapsedTimer);
       elapsedTimer = null;
+    };
+    const clearRetry = () => {
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
     };
     const updateElapsed = () => {
       const seconds = Math.max(0, Math.floor((Date.now() - openedAt) / 1000));
@@ -93,6 +99,9 @@
       elapsedText.textContent = `เซิร์ฟเวอร์กำลังเริ่มทำงาน (${seconds} วิ) `;
     };
     const startConnecting = () => {
+      if (closed) return openedAt;
+      clearRetry();
+      openedAt = Date.now();
       stopElapsed();
       spinner.hidden = false;
       connectTitle.textContent = "กำลังเชื่อมต่อ FarmTech…";
@@ -104,18 +113,23 @@
       relockViewport();
       updateElapsed();
       elapsedTimer = setInterval(updateElapsed, 1000);
+      return openedAt;
     };
     const showError = () => {
+      if (closed) return;
+      clearRetry();
       stopElapsed();
       spinner.hidden = true;
       elapsed.hidden = true;
-      connectTitle.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาตรวจสอบสัญญาณแล้วลองอีกครั้ง";
+      connectTitle.textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองอีกครั้ง";
       retry.hidden = false;
       dialog.replaceChildren(connecting);
       dialog.setAttribute("aria-labelledby", connectTitle.id);
       relockViewport();
     };
     const showProfile = ({ focus = true } = {}) => {
+      if (closed) return;
+      clearRetry();
       stopElapsed();
       first.input.value = preview ? "" : profile?.firstName || "";
       last.input.value = preview ? "" : profile?.lastName || "";
@@ -126,6 +140,8 @@
       if (focus) first.input.focus();
     };
     const close = () => {
+      closed = true;
+      clearRetry();
       stopElapsed();
       if (previewTimer !== null) clearTimeout(previewTimer);
       previewTimer = null;
@@ -134,8 +150,21 @@
       dialog.close();
       dialog.remove();
     };
+    dialog.addEventListener("close", () => {
+      if (closed) return;
+      closed = true;
+      clearRetry();
+      stopElapsed();
+      unlockViewport?.();
+      unlockViewport = null;
+    });
 
     return { dialog, form, first, last, status, submit, retry, startConnecting, showError, showProfile, close,
+      isClosed: () => closed,
+      scheduleRetry(callback, delay) {
+        clearRetry();
+        retryTimer = setTimeout(() => { retryTimer = null; callback(); }, delay);
+      },
       setPreviewTimer(callback) { previewTimer = setTimeout(callback, 2000); } };
   }
 
@@ -144,14 +173,45 @@
       const session = createProfileDialog();
       const finish = () => { session.close(); resolve(profile); };
       const load = async () => {
-        session.startConnecting();
+        if (session.isClosed()) return;
+        const startedAt = session.startConnecting();
         try {
-          accept((await window.MapApi.getUserProfile()).profile);
-          if (profile.complete) { finish(); return; }
-          session.showProfile();
+          await window.MapLiffMode.getCurrentIdToken();
         } catch {
-          reset();
-          session.showError();
+          if (!session.isClosed()) { reset(); session.showError(); }
+          return;
+        }
+        if (session.isClosed()) return;
+        if (Date.now() - startedAt >= 180000) { reset(); session.showError(); return; }
+        for (;;) {
+          if (session.isClosed()) return;
+          try {
+            accept((await window.MapApi.getUserProfile()).profile);
+            if (session.isClosed()) return;
+            if (profile.complete) { finish(); return; }
+            session.showProfile();
+            return;
+          } catch (error) {
+            if (session.isClosed()) return;
+            const statusCode = error?.statusCode;
+            const hasNumericStatus = typeof statusCode === "number" && Number.isFinite(statusCode);
+            const retryable = hasNumericStatus
+              ? statusCode === 429 || (statusCode >= 500 && statusCode <= 599)
+              : ["TypeError", "AbortError"].includes(error?.name);
+            const remaining = 180000 - (Date.now() - startedAt);
+            if (!retryable || remaining <= 0) {
+              reset();
+              session.showError();
+              return;
+            }
+            await new Promise(done => session.scheduleRetry(done, Math.min(5000, remaining)));
+            if (session.isClosed()) return;
+            if (Date.now() - startedAt >= 180000) {
+              reset();
+              session.showError();
+              return;
+            }
+          }
         }
       };
       session.retry.addEventListener("click", load);
