@@ -30,6 +30,8 @@
 
   function statusText(item, photos, now = Date.now()) {
     if (deleted(item)) return 'หยุดส่งรายการนี้แล้ว';
+    if (item.state === 'needs_attention' && item.lastSafeError === 'OUTBOX_PHOTO_UNREADABLE')
+      return 'รูปในเครื่องเสีย กรุณาลบแล้วเลือกรูปใหม่';
     if (item.state === 'retry_wait' && Number.isFinite(item.retryAt) && item.retryAt > now) {
       const ambiguous = photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state));
       return `${ambiguous ? 'ส่งรูปอีกครั้งใน' : 'ลองใหม่อัตโนมัติใน'} ${formatCountdown(item.retryAt - now)}`;
@@ -57,8 +59,9 @@
     if (!current() || photos.some(photo => ['ambiguous', 'uploading'].includes(photo.state))) return;
     const urls = [];
     const initial = photos.map(photo => {
-      const previewUrl = URL.createObjectURL(photo.blob);
-      urls.push(previewUrl);
+      // A photo lost on the device has no Blob; it shows as broken so the user can remove it.
+      const previewUrl = photo.blob ? URL.createObjectURL(photo.blob) : '';
+      if (previewUrl) urls.push(previewUrl);
       return {...photo, file:photo.blob, previewUrl};
     });
     let selected = [];

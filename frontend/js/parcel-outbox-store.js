@@ -20,6 +20,7 @@
     const messages = {
       OUTBOX_STORAGE_BLOCKED: 'กรุณาปิดหน้า FarmTech อื่นแล้วลองบันทึกอีกครั้ง',
       OUTBOX_STORAGE_UNAVAILABLE: 'บันทึกในเครื่องไม่ได้ กรุณาตรวจสอบพื้นที่และการอนุญาตจัดเก็บข้อมูล',
+      OUTBOX_PHOTO_UNREADABLE: 'รูปในเครื่องเสีย กรุณาลบแล้วเลือกรูปใหม่',
       OUTBOX_NOT_FOUND: 'ไม่พบรายการของบัญชีปัจจุบัน',
       OUTBOX_INVALID_CHANGE: 'ข้อมูลคิวไม่ถูกต้องหรือยังแก้ไขไม่ได้',
       OUTBOX_LEASE_LOST: 'รายการกำลังทำงานในหน้าอื่น กรุณาลองใหม่ภายหลัง',
@@ -27,6 +28,13 @@
     return Object.assign(new Error(messages[code]), { code });
   }
   function invalid() { throw error('OUTBOX_INVALID_CHANGE'); }
+  async function readBlobBytes(blob, code) {
+    try {
+      const bytes = await blob.arrayBuffer();
+      if (!(bytes instanceof root.ArrayBuffer)) throw error(code);
+      return bytes;
+    } catch (_) { throw error(code); }
+  }
   function uuid(value) { if (typeof value !== 'string' || !UUID.test(value)) invalid(); return value.toLowerCase(); }
   function finite(value) { return Number.isFinite(value) && value >= 0; }
   // Store only JSON business/checkpoint data. Credentials and temporary URLs never belong here.
@@ -120,12 +128,18 @@
     const createPayload = payload(input.createPayload);
     if (!Array.isArray(input.photos) || input.photos.length > 5) invalid();
     const ids = new Set();
-    const photos = input.photos.map((photo, ordinal) => {
+    const sourcePhotos = input.photos.map((photo, ordinal) => {
       const clientPhotoId = uuid(photo.clientPhotoId);
       if (ids.has(clientPhotoId) || !(photo.blob instanceof root.Blob)) invalid();
       ids.add(clientPhotoId);
-      return { localId: id, clientPhotoId, ordinal, blob: photo.blob, mimeType: photo.blob.type, size: photo.blob.size, state: 'pending', attemptCount: 0, lastAttemptAt: null, acknowledgedReference: null };
+      return { localId: id, clientPhotoId, ordinal, blob: photo.blob };
     });
+    const photos = await Promise.all(sourcePhotos.map(async photo => {
+      const bytes = await readBlobBytes(photo.blob, 'OUTBOX_STORAGE_UNAVAILABLE');
+      return { localId: photo.localId, clientPhotoId: photo.clientPhotoId, ordinal: photo.ordinal,
+        bytes, mimeType: photo.blob.type, size: bytes.byteLength, state: 'pending', attemptCount: 0,
+        lastAttemptAt: null, acknowledgedReference: null };
+    }));
     const now = Date.now();
     const item = { schemaVersion: 1, localId: id, clientRequestId: key, profileUserId: user, createPayload, createdAt: now, updatedAt: now, createDispatched: false, createDefinitivelyRejected: false, state: 'queued', retryRound: 0, retryAt: null, serverParcel: null, leaseOwner: null, leaseUntil: null, lastSafeError: null };
     return transaction(['outbox', 'outboxPhotos'], 'readwrite', (tx, done, guard) => {
@@ -156,8 +170,44 @@
     const id = uuid(localId), user = uuid(profileUserId);
     return transaction(['outbox', 'outboxPhotos'], 'readonly', (tx, done, guard) => owned(tx,id,user,guard,() => {
       const request = tx.objectStore('outboxPhotos').index('byLocalId').getAll(id);
-      request.onsuccess = guard(() => done(request.result.sort((a,b) => a.ordinal-b.ordinal)));
+      request.onsuccess = guard(() => done(request.result.sort((a,b) => a.ordinal-b.ordinal).map(row => ({
+        ...row,
+        ...(row.bytes instanceof root.ArrayBuffer ? {blob:new root.Blob([row.bytes], {type:row.mimeType})} : {}),
+      }))));
     },() => done([])));
+  }
+  // WebKit can lose the data behind a Blob kept in IndexedDB, and re-putting such a row fails.
+  // Convert old Blob rows to bytes; a Blob that can no longer be read leaves the row.
+  async function migrateLegacyPhotos(localId, profileUserId, options) {
+    const id = uuid(localId), user = uuid(profileUserId);
+    const rows = await transaction(['outbox','outboxPhotos'], 'readonly', (tx,done,guard) => owned(tx,id,user,guard,() => {
+      const request = tx.objectStore('outboxPhotos').index('byLocalId').getAll(id);
+      request.onsuccess = guard(() => done(request.result));
+    },() => done([])));
+    const legacy = rows.filter(row => !(row.bytes instanceof root.ArrayBuffer) && row.blob instanceof root.Blob);
+    if (!legacy.length) return 0;
+    const converted = new Map();
+    for (const row of legacy) {
+      try {
+        const bytes = await row.blob.arrayBuffer();
+        converted.set(row.clientPhotoId, bytes instanceof root.ArrayBuffer ? bytes : null);
+      } catch (_) { converted.set(row.clientPhotoId, null); }
+    }
+    return transaction(['outbox','outboxPhotos'], 'readwrite', (tx,done,guard) => owned(tx,id,user,guard,item => {
+      fence(item,options);
+      const store = tx.objectStore('outboxPhotos'), request = store.index('byLocalId').getAll(id);
+      request.onsuccess = guard(() => {
+        let count = 0;
+        for (const row of request.result) {
+          if (!converted.has(row.clientPhotoId) || row.bytes instanceof root.ArrayBuffer || !(row.blob instanceof root.Blob)) continue;
+          const bytes = converted.get(row.clientPhotoId), next = {...row};
+          delete next.blob;
+          if (bytes) Object.assign(next, {bytes, mimeType:row.mimeType || row.blob.type, size:bytes.byteLength});
+          store.put(next); count += 1;
+        }
+        done(count);
+      });
+    }));
   }
   async function patch(localId, profileUserId, changes, options) {
     const id = uuid(localId), user = uuid(profileUserId);
@@ -213,6 +263,47 @@
       if ('blob' in photo && !(photo.blob instanceof root.Blob)) invalid();
       return {clientPhotoId, blob:photo.blob};
     });
+    const snapshot = await transaction(['outbox','outboxPhotos'], 'readonly', (tx,done,guard) => owned(tx,id,user,guard,item => {
+      let accountRows, previousRows, pending = 2;
+      const finish = () => { if (--pending === 0) done({item, accountRows, previousRows}); };
+      const account = tx.objectStore('outbox').index('byUser').getAll(user);
+      account.onsuccess = guard(() => { accountRows = account.result; finish(); });
+      const photos = tx.objectStore('outboxPhotos').index('byLocalId').getAll(id);
+      photos.onsuccess = guard(() => { previousRows = photos.result; finish(); });
+    },() => done(null)));
+    if (snapshot) {
+      const {item, accountRows, previousRows} = snapshot;
+      fence(item);
+      if (item.lastSafeError === 'CREATE_REQUEST_PARCEL_DELETED' || !options.isCurrentUser() || item.updatedAt !== options.expectedUpdatedAt || item.state !== 'needs_attention' ||
+          (!item.serverParcel && item.createDispatched && !item.createDefinitivelyRejected) ||
+          (nextPayload && item.serverParcel)) invalid();
+      if (accountRows.some(row => row.leaseOwner && row.leaseUntil > Date.now())) throw error('OUTBOX_LEASE_LOST');
+      if (previousRows.some(photo => ['ambiguous','uploading'].includes(photo.state))) invalid();
+      if (previousRows.some(photo => (photo.state === 'uploaded' || photo.acknowledgedReference) && !ids.has(photo.clientPhotoId))) invalid();
+    }
+    const preparedSelection = await Promise.all(selection.map(async selected => {
+      const old = snapshot?.previousRows.find(photo => photo.clientPhotoId === selected.clientPhotoId);
+      if (old) {
+        if (selected.blob) return selected;
+        if (old.bytes instanceof root.ArrayBuffer) return {...selected, bytes:old.bytes, mimeType:old.mimeType, size:old.size};
+        const confirmed = old.state === 'uploaded' || Boolean(old.acknowledgedReference);
+        if (old.blob instanceof root.Blob) {
+          try {
+            const bytes = await readBlobBytes(old.blob, 'OUTBOX_PHOTO_UNREADABLE');
+            return {...selected, bytes, mimeType:old.mimeType || old.blob.type, size:bytes.byteLength};
+          } catch (reason) {
+            // A confirmed photo is never sent again, so a lost Blob only has to leave the row.
+            if (!confirmed) throw reason;
+            return {...selected, dropBlob:true};
+          }
+        }
+        if (!confirmed) throw error('OUTBOX_PHOTO_UNREADABLE');
+        return selected;
+      }
+      if (!selected.blob) return selected;
+      const bytes = await readBlobBytes(selected.blob, 'OUTBOX_STORAGE_UNAVAILABLE');
+      return {...selected, bytes, mimeType:selected.blob.type, size:bytes.byteLength};
+    }));
     return transaction(['outbox','outboxPhotos'], 'readwrite', (tx,done,guard) => owned(tx,id,user,guard,item => {
       fence(item);
       if (item.lastSafeError === 'CREATE_REQUEST_PARCEL_DELETED' || !options.isCurrentUser() || item.updatedAt !== options.expectedUpdatedAt || item.state !== 'needs_attention' ||
@@ -227,14 +318,24 @@
           const previous = request.result;
           if (previous.some(photo => ['ambiguous','uploading'].includes(photo.state))) invalid();
           if (previous.some(photo => (photo.state === 'uploaded' || photo.acknowledgedReference) && !ids.has(photo.clientPhotoId))) invalid();
-          const rows = selection.map((selected,ordinal) => {
+          const rows = preparedSelection.map((selected,ordinal) => {
             const old = previous.find(photo => photo.clientPhotoId === selected.clientPhotoId);
             if (old) {
               if (selected.blob) invalid(); // Replacement always needs a new stable ID.
-              return {...old,ordinal,...(old.state === 'needs_attention' ? {state:'pending',lastSafeError:null} : {})};
+              const row = {...old,ordinal,...(old.state === 'needs_attention' ? {state:'pending',lastSafeError:null} : {})};
+              if (selected.bytes instanceof root.ArrayBuffer) {
+                row.bytes = selected.bytes;
+                row.mimeType = selected.mimeType;
+                row.size = selected.size;
+                delete row.blob;
+              }
+              if (selected.dropBlob) delete row.blob;
+              return row;
             }
             if (!selected.blob) invalid();
-            return {localId:id,clientPhotoId:selected.clientPhotoId,ordinal,blob:selected.blob,mimeType:selected.blob.type,size:selected.blob.size,state:'pending',attemptCount:0,lastAttemptAt:null,acknowledgedReference:null};
+            if (!(selected.bytes instanceof root.ArrayBuffer)) invalid();
+            return {localId:id,clientPhotoId:selected.clientPhotoId,ordinal,bytes:selected.bytes,mimeType:selected.mimeType,
+              size:selected.size,state:'pending',attemptCount:0,lastAttemptAt:null,acknowledgedReference:null};
           });
           previous.filter(photo => !ids.has(photo.clientPhotoId)).forEach(photo => photos.delete([id,photo.clientPhotoId]));
           rows.forEach(photo => photos.put(photo));
@@ -277,7 +378,7 @@
     },() => done(false)));
   }
   root.MapParcelOutboxStore = Object.freeze({
-    open: async () => { await connect(); }, enqueue, list, get, getPhotos, patch, patchPhoto, repair, complete,
+    open: async () => { await connect(); }, enqueue, list, get, getPhotos, migrateLegacyPhotos, patch, patchPhoto, repair, complete,
     claim: (id,user,worker,now,ms) => lease('claim',id,user,worker,now,ms),
     renew: (id,user,worker,now,ms) => lease('renew',id,user,worker,now,ms),
     release: (id,user,worker,now) => lease('release',id,user,worker,now),

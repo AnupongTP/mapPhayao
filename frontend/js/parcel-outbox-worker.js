@@ -119,6 +119,11 @@
         if (result.mirrorPending) throw failure('OUTBOX_MIRROR_PENDING', { retryable: true });
       }
       await patch({ state: 'uploading_photos' });
+      if (photos.some(photo => Object.prototype.toString.call(photo.bytes) !== '[object ArrayBuffer]') &&
+          await store.migrateLegacyPhotos(item.localId, item.profileUserId, options()) > 0) {
+        photos = await store.getPhotos(item.localId, item.profileUserId);
+      }
+      check(signal);
       for (const photo of photos) {
         check(signal);
         const expected = `${item.serverParcel.parcelCode}_${photo.clientPhotoId}.webp`;
@@ -138,6 +143,14 @@
             return scheduleUnconfirmed(photo);
           }
         }
+        try {
+          await photo.blob.arrayBuffer();
+        } catch (_) {
+          check(signal);
+          await patchPhoto(photo, { state: 'needs_attention', lastSafeError: 'OUTBOX_PHOTO_UNREADABLE' });
+          return settle('needs_attention', 'OUTBOX_PHOTO_UNREADABLE');
+        }
+        check(signal);
         const prepared = { file: photo.blob, uploadFile: photo.blob, clientPhotoId: photo.clientPhotoId };
         let offlineAtStart = false;
         try {
