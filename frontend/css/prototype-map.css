@@ -1,0 +1,99 @@
+.proto-main-map { position: relative; overflow: hidden; padding: 0; }
+.proto-map-host { position: absolute; inset: 0; overflow: hidden; }
+.proto-map-canvas { position: absolute; inset: 0; overflow: hidden; background: #f8fafc; }
+.proto-map-canvas .leaflet-container { width: 100%; height: 100%; font: inherit; }
+.proto-map-top-actions { position: absolute; z-index: 720; top: calc(8px + env(safe-area-inset-top)); right: 8px; display: flex; align-items: center; gap: 6px; }
+.proto-draw-active .proto-map-top-actions { display: none; }
+.proto-map-controls { position: absolute; z-index: 730; top: calc(8px + env(safe-area-inset-top)); left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.proto-map-zoom { width: 44px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
+.proto-map-zoom button { width: 44px; min-height: 44px; border: 0; background: #ffffff; color: #234335; font-size: 22px; line-height: 1.2; font-weight: 700; cursor: pointer; }
+.proto-map-zoom button + button { border-top: 1px solid #e5e7eb; }
+.proto-map-control, .proto-map-locate { width: 48px; min-width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; box-shadow: 0 3px 12px rgba(15,40,31,.18); cursor: pointer; }
+.proto-map-control .ui-icon, .proto-map-locate .ui-icon { width: 24px; height: 24px; }
+.proto-map-parcel-toggle { min-height: 48px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; box-shadow: 0 3px 12px rgba(15,40,31,.18); font-size: 15px; line-height: 1.5; font-weight: 700; cursor: pointer; }
+.proto-map-parcel-toggle .ui-icon:first-child { width: 20px; height: 20px; }
+.proto-map-parcel-toggle .ui-icon:last-child { width: 16px; height: 16px; }
+.proto-map-parcel-menu { width: max-content; min-width: 190px; display: grid; gap: 2px; padding: 6px; border: 1px solid #e5e7eb; border-radius: 14px; background: #ffffff; box-shadow: 0 8px 24px rgba(15,23,42,.18); }
+.proto-map-parcel-menu button { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; font-size: 15px; line-height: 1.5; font-weight: 700; text-align: left; cursor: pointer; }
+.proto-map-parcel-menu .ui-icon { width: 20px; height: 20px; }
+.proto-map-layers-drawer { position: absolute; top: 166px; left: 0; z-index: 740; width: min(312px, calc(100vw - 56px)); max-height: calc(100% - 182px); overflow-y: auto; padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 0 14px 14px 14px; background: #ffffff; box-shadow: 0 8px 24px rgba(15,23,42,.18); }
+.proto-map-layers-drawer h2 { margin: 0; padding: 4px 2px 8px; color: #183b32; font-size: 16px; line-height: 1.5; font-weight: 700; }
+.proto-map-layer-row { min-height: 66px; display: grid; grid-template-columns: 14px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 7px 2px; border-top: 1px solid #f1f5f9; }
+.proto-map-layer-key { width: 12px; height: 34px; border-radius: 10px; background: var(--proto-layer-color); }
+.proto-map-layer-copy { min-width: 0; display: grid; gap: 1px; color: #475569; font-size: 14px; line-height: 1.4; }
+.proto-map-layer-copy strong { color: #0f172a; font-size: 14px; line-height: 1.4; font-weight: 700; }
+.proto-map-layer-row > button { min-width: 48px; min-height: 44px; padding: 4px 8px; border: 1px solid #0f766e; border-radius: 12px; background: #ffffff; color: #0f766e; font-size: 14px; line-height: 1.4; font-weight: 700; cursor: pointer; }
+.proto-map-locate { position: absolute; z-index: 730; right: 10px; bottom: 12px; border-radius: 999px; }
+.proto-detected-flood-label { position: absolute; z-index: 710; right: 10px; top: calc(58px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 6px 10px; border-radius: 12px; background: #ffffff; color: #475569; box-shadow: 0 3px 12px rgba(15,40,31,.18); font-size: 14px; line-height: 1.4; }
+.proto-detected-flood-label .ui-icon { width: 18px; height: 18px; color: #0f766e; }
+
+.proto-map-parcel-sheet { display: grid; gap: 0; }
+.proto-map-parcel-summary { display: grid; gap: 4px; padding: 4px 0 12px; border-bottom: 1px solid #e5e7eb; color: #475569; font-size: 15px; line-height: 1.5; }
+.proto-map-parcel-summary strong { color: #0f172a; font-size: 18px; line-height: 1.5; }
+.proto-map-parcel-section { display: grid; gap: 9px; padding: 12px 0; border-bottom: 1px solid #e5e7eb; }
+.proto-map-parcel-section h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; color: #183b32; font-size: 16px; line-height: 1.5; }
+.proto-map-parcel-section p { margin: 0; color: #475569; font-size: 15px; line-height: 1.5; }
+.proto-map-soil { color: #0f766e !important; font-weight: 700; }
+.proto-map-water-status { display: inline-flex; align-items: center; gap: 5px; color: #475569; font-size: 14px; font-weight: 700; }
+.proto-map-water-status .ui-icon { width: 18px; height: 18px; color: #0f766e; }
+.proto-map-fact-field { min-width: 0; display: grid; gap: 5px; color: #475569; font-size: 14px; line-height: 1.5; font-weight: 700; }
+.proto-map-fact-field select, .proto-map-draw-form input:not([type="checkbox"]):not([type="radio"]), .proto-map-draw-form select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 12px; background: #ffffff; color: #0f172a; font-size: 15px; line-height: 1.5; }
+.proto-map-fact-choices { display: grid; gap: 4px; }
+.proto-map-fact-choices label { min-height: 40px; display: flex; align-items: center; gap: 8px; color: #475569; font-size: 14px; line-height: 1.5; font-weight: 400; }
+.proto-map-fact-choices input, .proto-map-draw-form input[type="checkbox"], .proto-map-draw-form input[type="radio"] { width: 20px; height: 20px; accent-color: #0f766e; }
+.proto-map-parcel-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.proto-map-parcel-actions .proto-button { flex: 1 1 130px; min-height: 48px; }
+.proto-map-parcel-section .proto-button { width: 100%; min-height: 48px; }
+.proto-boundary-history { display: grid; gap: 7px; margin: 0; padding: 0 0 0 18px; color: #475569; font-size: 14px; line-height: 1.5; }
+.proto-map-detail-demo { margin: 8px 0 0; color: #64748b; font-size: 14px; line-height: 1.5; }
+.proto-map-my-parcel-list { display: grid; }
+.proto-map-my-parcel { min-height: 64px; display: flex; align-items: center; gap: 10px; padding: 9px 2px; border: 0; border-bottom: 1px solid #e5e7eb; background: #ffffff; color: #0f766e; text-align: left; cursor: pointer; }
+.proto-map-my-parcel > span:first-child { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 10px; background: #edf7f2; }
+.proto-map-my-parcel > span:last-child { min-width: 0; display: grid; gap: 2px; }
+.proto-map-my-parcel strong { color: #0f172a; font-size: 15px; line-height: 1.5; }
+.proto-map-my-parcel small { color: #64748b; font-size: 14px; line-height: 1.4; }
+
+.proto-map-draw-hud { position: absolute; z-index: 760; inset: 0; pointer-events: none; }
+.proto-draw-top { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 68px; right: 8px; display: flex; align-items: flex-start; gap: 6px; pointer-events: none; }
+.proto-draw-top > div { min-width: 0; flex: 1; display: grid; justify-items: center; gap: 3px; }
+.proto-draw-area { max-width: 100%; padding: 7px 12px; border-radius: 999px; background: #0f172a; color: #ffffff; font-size: 15px; line-height: 1.5; text-align: center; }
+.proto-draw-reason { max-width: 100%; padding: 4px 8px; border-radius: 12px; background: #ffffff; color: #475569; font-size: 14px; line-height: 1.4; text-align: center; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
+.proto-draw-help, .proto-draw-cancel { width: 44px; min-width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; box-shadow: 0 3px 12px rgba(15,40,31,.18); font-size: 19px; line-height: 1.4; font-weight: 700; pointer-events: auto; cursor: pointer; }
+.proto-draw-cancel { color: #b91c1c; font-size: 26px; }
+.proto-draw-point-count { position: absolute; top: calc(68px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); padding: 4px 9px; border-radius: 999px; background: #ffffff; color: #475569; font-size: 14px; line-height: 1.4; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
+.proto-map-crosshair { position: absolute; top: 50%; left: 50%; width: 36px; height: 36px; border: 3px solid #0f766e; border-radius: 999px; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px #ffffff; }
+.proto-map-crosshair::before, .proto-map-crosshair::after { position: absolute; top: 50%; left: 50%; background: #0f766e; content: ""; transform: translate(-50%, -50%); }
+.proto-map-crosshair::before { width: 50px; height: 2px; }
+.proto-map-crosshair::after { width: 2px; height: 50px; }
+.proto-draw-actions { position: absolute; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); left: 12px; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.55fr) minmax(0,1fr); align-items: end; gap: 8px; pointer-events: auto; }
+.proto-draw-actions .proto-button { width: 100%; min-height: 52px; padding: 7px 6px; font-size: 14px; }
+.proto-draw-actions .proto-draw-add { min-height: 64px; font-size: 16px; }
+.proto-draw-actions .proto-button:disabled { opacity: 1; }
+.proto-map-draw-form { display: grid; gap: 14px; }
+.proto-map-draw-crops { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.proto-map-draw-crops legend { margin-bottom: 6px; color: #475569; font-size: 14px; line-height: 1.5; font-weight: 700; }
+.proto-map-crop-choice { min-height: 50px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 12px; color: #475569; font-size: 15px; line-height: 1.5; }
+.proto-map-optional-facts { padding-top: 8px; border-top: 1px solid #e5e7eb; }
+.proto-map-optional-facts summary { min-height: 44px; display: flex; align-items: center; gap: 6px; color: #0f766e; font-size: 15px; line-height: 1.5; font-weight: 700; cursor: pointer; }
+.proto-map-optional-facts summary span { color: #64748b; font-size: 14px; font-weight: 400; }
+.proto-map-optional-facts .proto-map-fact-choices { gap: 8px; padding-top: 8px; }
+.proto-map-help-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.proto-map-help-list li { display: grid; grid-template-columns: 34px minmax(0,1fr); align-items: start; gap: 10px; }
+.proto-map-help-list li > span { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: #edf7f2; color: #0f766e; font-size: 16px; font-weight: 700; }
+.proto-map-help-list p { margin: 0; color: #475569; font-size: 15px; line-height: 1.5; }
+.leaflet-tooltip.proto-map-tooltip { border: 0; border-radius: 12px; background: #0f172a; color: #ffffff; font-family: inherit; font-size: 14px; line-height: 1.5; }
+
+@media (max-width: 380px) {
+  .proto-map-layers-drawer { top: 158px; width: min(296px, calc(100vw - 56px)); }
+  .proto-map-layer-row { grid-template-columns: 12px minmax(0,1fr) auto; gap: 6px; }
+  .proto-map-layer-copy, .proto-map-layer-copy strong { font-size: 13px; }
+  .proto-draw-actions { right: 8px; left: 8px; gap: 5px; }
+  .proto-draw-actions .proto-button { font-size: 13px; }
+}
+.proto-map-layer-row > button { display: inline-flex; align-items: center; gap: 4px; min-width: 64px; justify-content: center; }
+.proto-map-layer-row > button[aria-pressed="true"] { background: #0f766e; color: #ffffff; }
+.proto-map-layer-row > button .ui-icon { width: 16px; height: 16px; }
+.proto-map-facts > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; cursor: pointer; list-style: none; }
+.proto-map-facts > summary::-webkit-details-marker { display: none; }
+.proto-map-facts > summary span { color: #0f766e; font-size: 14px; font-weight: 700; }
+.proto-map-facts[open] > summary span { color: #64748b; }

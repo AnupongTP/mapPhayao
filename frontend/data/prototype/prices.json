@@ -1,0 +1,254 @@
+{
+ "fetchedAt": "2026-12-18T20:29:21.173Z",
+ "source": "สศก. (NABC) agriapi.nabc.go.th",
+ "license": "CC BY-NC",
+ "products": {
+  "rice_jasmine": {
+   "productName": "ข้าวเปลือกเจ้าหอมมะลิ ความชื้น 15",
+   "monthly": [
+    {
+     "yearTh": 2568,
+     "month": 12,
+     "value": 14851.44
+    },
+    {
+     "yearTh": 2569,
+     "month": 1,
+     "value": 15579.57
+    },
+    {
+     "yearTh": 2569,
+     "month": 2,
+     "value": 15789.45
+    },
+    {
+     "yearTh": 2569,
+     "month": 3,
+     "value": 15915.81
+    },
+    {
+     "yearTh": 2569,
+     "month": 4,
+     "value": 15951.55
+    },
+    {
+     "yearTh": 2569,
+     "month": 5,
+     "value": 16073.51
+    },
+    {
+     "yearTh": 2569,
+     "month": 6,
+     "value": 16378.82
+    },
+    {
+     "yearTh": 2569,
+     "month": 7,
+     "value": 16437.5
+    },
+    {
+     "yearTh": 2569,
+     "month": 8,
+     "value": 16569.33
+    },
+    {
+     "yearTh": 2569,
+     "month": 9,
+     "value": 16545.45
+    },
+    {
+     "yearTh": 2569,
+     "month": 10,
+     "value": 16419.7
+    },
+    {
+     "yearTh": 2569,
+     "month": 11,
+     "value": 15359.63
+    }
+   ],
+   "weekly": {
+    "yearTh": 2569,
+    "month": 12,
+    "week": 1,
+    "value": 14947.87
+   }
+  },
+  "rice_white": {
+   "productName": "ข้าวเปลือกเจ้า ความชื้น 15",
+   "monthly": [
+    {
+     "yearTh": 2568,
+     "month": 12,
+     "value": 7096.96
+    },
+    {
+     "yearTh": 2569,
+     "month": 1,
+     "value": 7363.47
+    },
+    {
+     "yearTh": 2569,
+     "month": 2,
+     "value": 7324.04
+    },
+    {
+     "yearTh": 2569,
+     "month": 3,
+     "value": 7169.72
+    },
+    {
+     "yearTh": 2569,
+     "month": 4,
+     "value": 7218.45
+    },
+    {
+     "yearTh": 2569,
+     "month": 5,
+     "value": 7289.42
+    },
+    {
+     "yearTh": 2569,
+     "month": 6,
+     "value": 7777.31
+    },
+    {
+     "yearTh": 2569,
+     "month": 7,
+     "value": 8311.92
+    },
+    {
+     "yearTh": 2569,
+     "month": 8,
+     "value": 8455.86
+    },
+    {
+     "yearTh": 2569,
+     "month": 9,
+     "value": 8802.84
+    },
+    {
+     "yearTh": 2569,
+     "month": 10,
+     "value": 8777.5
+    },
+    {
+     "yearTh": 2569,
+     "month": 11,
+     "value": 9472.79
+    }
+   ],
+   "weekly": {
+    "yearTh": 2569,
+    "month": 12,
+    "week": 1,
+    "value": 9702.69
+   }
+  },
+  "maize_feed": {
+   "productName": "ข้าวโพดเลี้ยงสัตว์เมล็ด ความชื้น 14.5%",
+   "monthly": [
+    {
+     "yearTh": 2568,
+     "month": 12,
+     "value": 7910
+    },
+    {
+     "yearTh": 2569,
+     "month": 1,
+     "value": 7900
+    },
+    {
+     "yearTh": 2569,
+     "month": 2,
+     "value": 7860
+    },
+    {
+     "yearTh": 2569,
+     "month": 3,
+     "value": 7820
+    },
+    {
+     "yearTh": 2569,
+     "month": 4,
+     "value": 8110
+    },
+    {
+     "yearTh": 2569,
+     "month": 5,
+     "value": 8270
+    },
+    {
+     "yearTh": 2569,
+     "month": 6,
+     "value": 8570
+    },
+    {
+     "yearTh": 2569,
+     "month": 7,
+     "value": 8600
+    },
+    {
+     "yearTh": 2569,
+     "month": 8,
+     "value": 8570
+    },
+    {
+     "yearTh": 2569,
+     "month": 9,
+     "value": 8450
+    },
+    {
+     "yearTh": 2569,
+     "month": 10,
+     "value": 8470
+    },
+    {
+     "yearTh": 2569,
+     "month": 11,
+     "value": 8640
+    }
+   ],
+   "weekly": {
+    "yearTh": 2569,
+    "month": 12,
+    "week": 1,
+    "value": 8490
+   }
+  }
+ },
+ "markets": {
+  "maize_feed": [
+   {
+    "market": "บริษัท แหลมทอง จำกัด",
+    "province": "พระนครศรีอยุธยา",
+    "priceTon": 12850,
+    "date": "2026-12-18"
+   },
+   {
+    "market": "ร้านใจงามการเกษตร",
+    "province": "น่าน",
+    "priceTon": 10450,
+    "date": "2026-12-18"
+   },
+   {
+    "market": "สหกรณ์การเกษตรด่านขุนทด",
+    "province": "นครราชสีมา",
+    "priceTon": 10000,
+    "date": "2026-12-18"
+   },
+   {
+    "market": "สหกรณ์การเกษตรร้องกวาง",
+    "province": "แพร่",
+    "priceTon": 10300,
+    "date": "2026-12-18"
+   },
+   {
+    "market": "หจก. สยามคอร์นโปรดักส์ (ช.กังวาน)",
+    "province": "เพชรบูรณ์",
+    "priceTon": 11000,
+    "date": "2026-12-18"
+   }
+  ]
+ }
+}
