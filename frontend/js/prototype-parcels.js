@@ -153,7 +153,57 @@
       const area = Number(parcel.areaM2 ?? parcel.area_m2) || polygonAreaM2(points);
       return { ...parcel, polygon: points, areaM2: area, areaText: parcel.areaText || raiText(area), user: true };
     });
-    return [...demo, ...user];
+    const deleted = new Set(state.deletedParcelIds || []);
+    const info = (id) => {
+      const saved = state.parcels?.[id]?.info || {};
+      const out = {};
+      for (const key of ["name", "crop", "varietyId", "commodityId", "note"]) if (saved[key] !== undefined && saved[key] !== "") out[key] = saved[key];
+      if (saved.note === "") out.note = "";
+      return out;
+    };
+    return [...demo, ...user].filter((parcel) => !deleted.has(parcel.id)).map((parcel) => ({ ...parcel, ...info(parcel.id) }));
+  }
+
+  function pointInRing(point, ring) {
+    let inside = false;
+    const [x, y] = point;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i]; const [xj, yj] = ring[j];
+      if (((yi > y) !== (yj > y)) && x < (xj - xi) * (y - yi) / ((yj - yi) || Number.EPSILON) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  function featureAt(features = [], point) {
+    return features.find((feature) => {
+      const geometry = feature?.geometry;
+      const polygons = geometry?.type === "Polygon" ? [geometry.coordinates] : geometry?.type === "MultiPolygon" ? geometry.coordinates : [];
+      return polygons.some((polygon) => pointInRing(point, polygon[0] || []) && !polygon.slice(1).some((hole) => pointInRing(point, hole)));
+    }) || null;
+  }
+
+  function nearestLine(features = [], point) {
+    const [lon0, lat0] = point;
+    const kx = 111320 * Math.cos(radians(lat0));
+    const ky = 110540;
+    const xy = ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky];
+    let best = null;
+    for (const feature of features) {
+      const geometry = feature?.geometry;
+      const lines = geometry?.type === "LineString" ? [geometry.coordinates] : geometry?.type === "MultiLineString" ? geometry.coordinates : [];
+      for (const line of lines) {
+        for (let i = 0; i < line.length; i += 1) {
+          const a = xy(line[i]);
+          const b = xy(line[i + 1] || line[i]);
+          const dx = b[0] - a[0]; const dy = b[1] - a[1];
+          const len = dx * dx + dy * dy;
+          const t = len ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / len)) : 0;
+          const d = Math.hypot(a[0] + t * dx, a[1] + t * dy);
+          if (!best || d < best.distanceM) best = { feature, distanceM: d };
+        }
+      }
+    }
+    return best;
   }
 
   function nextAction(parcelState = {}, stage = 0, today = new Date()) {
@@ -219,5 +269,5 @@
     return { answered: values.filter((value) => value !== "na").length, na: values.filter((value) => value === "na").length, average: numeric.length ? Math.round(numeric.reduce((sum, value) => sum + value, 0) / numeric.length * 10) / 10 : null };
   }
 
-  return Object.freeze({ distinctPoints, polygonAreaM2, isSelfCrossing, drawValidity, raiParts, raiText, centroid, liveKey, nextParcelName, allParcels, nextAction, needsAction, orderParcelList, addActivity, surveyComplete, surveySummary });
+  return Object.freeze({ distinctPoints, polygonAreaM2, isSelfCrossing, drawValidity, raiParts, raiText, centroid, liveKey, nextParcelName, allParcels, featureAt, nearestLine, nextAction, needsAction, orderParcelList, addActivity, surveyComplete, surveySummary });
 });

@@ -201,6 +201,19 @@
       return `<label class="proto-map-fact-field">${escape(config.label)}<select name="parcel-fact-${key}" data-map-fact="${key}">${config.choices.map((choice) => `<option value="${escape(choice)}" ${choice === value ? "selected" : ""}>${escape(choice)}</option>`).join("")}</select></label>`;
     }
 
+    function systemSoil(parcel) {
+      return app.parcelState(parcel.id).analysis?.soil || parcel.soil || null;
+    }
+
+    function systemSoilLines(parcel) {
+      const soil = systemSoil(parcel);
+      const facts = app.parcelState(parcel.id).facts || {};
+      if (!soil) return `<p>ยังไม่ได้ตรวจ · กด “วิเคราะห์ใหม่” ในแปลงของฉัน</p>`;
+      const texture = facts.soil && facts.soil !== "ไม่ทราบ" ? `${facts.soil} (แก้โดยผู้ใช้)` : soil.texture || "ไม่ทราบ";
+      const drainage = facts.drainage && facts.drainage !== "ไม่ทราบ" ? `${facts.drainage} (แก้โดยผู้ใช้)` : soil.drainage || "ไม่ทราบ";
+      return `<p>${escape(soil.series || "ชุดดิน")} · เนื้อดิน ${escape(texture)} · ${escape(drainage)}</p><p class="proto-map-detail-demo">ตัวอย่าง · แอปจริงดึงจากชุดดิน กรมพัฒนาที่ดิน</p>`;
+    }
+
     function openParcelSheet(id) {
       const parcel = parcelById(id);
       if (!parcel) return;
@@ -212,6 +225,7 @@
       const water = parcelState.water || parcel.water || {};
       const soil = soilAt(parcel) || (soilChecked[soilKey(parcel)] ? "ยังไม่ได้ตรวจ" : "กำลังตรวจ…");
       const history = parcelState.boundaryHistory || [];
+      const facts = parcelState.facts || {};
       const sourceNames = (water.sources || []).map((source) => ({ rain: "น้ำฝน", irrigation: "ระบบชลประทาน", surface: "แม่น้ำ / ลำห้วย / คลองธรรมชาติ", pond: "สระ / บ่อกักเก็บน้ำ" }[source] || source));
       const status = waterStatus(parcel);
       const statusIcon = status === "ยืนยันแล้ว" ? app.icon("confirm") : app.icon("info");
@@ -219,7 +233,7 @@
         <section class="proto-map-parcel-section"><h3>มีน้ำใช้นอกจากฝนไหม <span class="proto-map-water-status">${statusIcon}${status}</span></h3><p>แหล่งน้ำ: ${sourceNames.length ? escape(sourceNames.join(" · ")) : "ยังไม่ได้บอก"}</p><button type="button" class="proto-button proto-button-neutral" data-proto-action="confirm-water">${status === "ยืนยันแล้ว" ? "แก้คำตอบเรื่องน้ำ" : "ตอบเรื่องน้ำ"}</button></section>
         <section class="proto-map-parcel-section"><h3>รอบปลูกตอนนี้</h3><p>${escape(({ planning: "ยังไม่ได้วางแผน", planned: "วางแผนปลูกแล้ว", planted: "กำลังปลูก", harvested: "เก็บเกี่ยวแล้ว" })[cycle.status] || "ยังไม่ได้วางแผน")}</p></section>
         <button type="button" class="proto-button proto-button-primary proto-primary-cta" data-map-action="open-plan" data-parcel-id="${escape(id)}">ดูแผนปลูกแปลงนี้</button>
-        <details class="proto-map-parcel-section proto-map-facts"><summary><h3>ข้อมูลแปลงที่ทราบ</h3><span>แตะเพื่อแก้</span></summary><p class="proto-map-soil" data-map-soil="${escape(id)}">ความเหมาะสมของดิน · ${escape(soil)}</p>${factField(parcel, "soil")}${factField(parcel, "drainage")}${factField(parcel, "irrigation")}${factField(parcel, "limits")}</details>
+        <section class="proto-map-parcel-section proto-map-facts"><h3>ข้อมูลดินจากระบบ</h3><div data-map-soil-lines>${systemSoilLines(parcel)}</div><p class="proto-map-soil" data-map-soil="${escape(id)}">ความเหมาะสมของดิน · ${escape(soil)}</p><details class="proto-map-soil-correct" ${facts.soil && facts.soil !== "ไม่ทราบ" || facts.drainage && facts.drainage !== "ไม่ทราบ" ? "open" : ""}><summary>ในแปลงจริงไม่ตรง? แก้</summary>${factField(parcel, "soil")}${factField(parcel, "drainage")}</details>${factField(parcel, "limits")}</section>
         <div class="proto-map-parcel-actions"><button type="button" class="proto-button proto-button-neutral" data-map-action="edit-boundary" data-parcel-id="${escape(id)}">${app.icon("edit")}แก้ขอบเขต</button>${parcel.user ? `<button type="button" class="proto-button proto-button-quiet-danger" data-map-action="delete-parcel" data-parcel-id="${escape(id)}">${app.icon("trash")}ลบแปลง</button>` : ""}</div>
         <section class="proto-map-parcel-section"><h3>ประวัติการแก้ไข</h3>${history.length ? `<ul class="proto-boundary-history">${history.map((item) => `<li>แก้ขอบเขตโดย ${escape(item.by || "ผู้ใช้")} · ${escape(localDateTime(item.at))}</li>`).join("")}</ul>` : `<p>ยังไม่มีประวัติการแก้ไข</p>`}</section><p class="proto-map-detail-demo">ข้อมูลสาธิต · การเปลี่ยนแปลงเก็บไว้ในเครื่องนี้</p></div>`;
       app.openOverlay(parcel.name, body, { footer: "" });
@@ -242,6 +256,9 @@
         targetState.facts.limits = Array.from(document.querySelectorAll('#proto-overlay [data-map-fact="limits"]:checked')).map((input) => input.value);
       } else targetState.facts[key] = target.value;
       app.save();
+      const lines = document.querySelector("#proto-overlay [data-map-soil-lines]");
+      const parcel = parcelById(openParcelId);
+      if (lines && parcel) lines.innerHTML = systemSoilLines(parcel);
     }
 
     function toggleDrawer() {
@@ -423,8 +440,7 @@
       const crop = editing?.crop || "rice";
       const varieties = Object.entries(app.data.varieties).filter(([, variety]) => variety.crop === crop);
       const sourceLabels = { rain: "น้ำฝน", irrigation: "ระบบชลประทาน", surface: "แม่น้ำ / ลำห้วย / คลองธรรมชาติ", pond: "สระ / บ่อกักเก็บน้ำ" };
-      const facts = app.data.factChoices;
-      const body = `<div class="proto-map-draw-form" data-map-draw-form="true"><label class="proto-field">ชื่อแปลง<input name="draw-parcel-name" value="${escape(defaultName)}" required></label><fieldset class="proto-map-draw-crops"><legend>ชนิดพืช</legend>${crops.map((item) => `<label class="proto-map-crop-choice"><input type="radio" name="draw-parcel-crop" value="${item.id}" ${crop === item.id ? "checked" : ""}>${item.label}</label>`).join("")}</fieldset><label class="proto-field">พันธุ์<select name="draw-parcel-variety">${varieties.map(([id, variety]) => `<option value="${escape(id)}" ${id === (editing?.varietyId || varieties[0]?.[0]) ? "selected" : ""}>${escape(variety.name)}</option>`).join("")}</select></label><fieldset class="proto-fieldset"><legend>แหล่งน้ำที่ใช้</legend><div class="proto-choice-list">${Object.entries(sourceLabels).map(([id, label]) => `<label class="proto-choice"><input type="checkbox" name="draw-water" value="${id}" ${(editing ? (app.parcelState(editing.id).water?.sources || editing.waterSources || []) : []).includes(id) ? "checked" : ""}>${label}</label>`).join("")}</div></fieldset><details class="proto-map-optional-facts"><summary>ที่ทราบเกี่ยวกับแปลง <span>(ไม่บังคับ)</span></summary><div class="proto-map-fact-choices">${["soil", "drainage", "irrigation"].map((id) => `<label class="proto-map-fact-field">${facts[id].label}<select name="draw-fact-${id}">${facts[id].choices.map((choice) => `<option value="${escape(choice)}">${escape(choice)}</option>`).join("")}</select></label>`).join("")}</div></details><p class="proto-map-detail-demo">บันทึกในต้นแบบบนเครื่องนี้เท่านั้น</p></div>`;
+      const body = `<div class="proto-map-draw-form" data-map-draw-form="true"><label class="proto-field">ชื่อแปลง<input name="draw-parcel-name" value="${escape(defaultName)}" required></label><fieldset class="proto-map-draw-crops"><legend>ชนิดพืช</legend>${crops.map((item) => `<label class="proto-map-crop-choice"><input type="radio" name="draw-parcel-crop" value="${item.id}" ${crop === item.id ? "checked" : ""}>${item.label}</label>`).join("")}</fieldset><label class="proto-field">พันธุ์<select name="draw-parcel-variety">${varieties.map(([id, variety]) => `<option value="${escape(id)}" ${id === (editing?.varietyId || varieties[0]?.[0]) ? "selected" : ""}>${escape(variety.name)}</option>`).join("")}</select></label><fieldset class="proto-fieldset"><legend>แหล่งน้ำที่ใช้</legend><div class="proto-choice-list">${Object.entries(sourceLabels).map(([id, label]) => `<label class="proto-choice"><input type="checkbox" name="draw-water" value="${id}" ${(editing ? (app.parcelState(editing.id).water?.sources || editing.waterSources || []) : []).includes(id) ? "checked" : ""}>${label}</label>`).join("")}</div></fieldset><p class="proto-hint">ข้อมูลดินระบบหาให้เองจากตำแหน่งแปลง</p><p class="proto-map-detail-demo">บันทึกในต้นแบบบนเครื่องนี้เท่านั้น</p></div>`;
       drawDialogOpen = true;
       app.openOverlay(editing ? "แก้ขอบเขตแปลง" : "เพิ่มข้อมูลแปลง", body, { footer: `<button type="button" class="proto-button proto-button-neutral" data-map-action="cancel-details">ยกเลิก</button><button type="button" class="proto-button proto-button-primary" data-map-action="save-draw" ${saving ? "disabled" : ""}>${editing ? "บันทึกขอบเขต" : "บันทึกแปลง"}</button>` });
       document.querySelectorAll('#proto-overlay [name="draw-parcel-crop"]').forEach((input) => input.addEventListener("change", onDrawCropChanged));
@@ -480,10 +496,7 @@
       let number = 1;
       while (used.has(number)) number += 1;
       const id = `u${number}`;
-      const defaultFacts = { soil: "ไม่ทราบ", drainage: "ไม่ทราบ", irrigation: "ไม่ทราบ", limits: [] };
-      for (const key of ["soil", "drainage", "irrigation"]) {
-        defaultFacts[key] = form.querySelector(`[name="draw-fact-${key}"]`)?.value || "ไม่ทราบ";
-      }
+      const defaultFacts = { soil: "ไม่ทราบ", drainage: "ไม่ทราบ", limits: [] };
       const areaRai = areaM2 / 1600;
       const commodityId = crop === "maize" ? "maize_feed" : "rice_jasmine";
       const parcelForEstimate = { areaRai, crop, commodityId };
@@ -540,13 +553,15 @@
 
     function deleteConfirm(id) {
       const parcel = parcelById(id);
-      if (!parcel?.user) return;
+      if (!parcel) return;
       app.openOverlay("ลบแปลงนี้?", `<p class="proto-copy">ลบ ${escape(parcel.name)} และแผนปลูกที่เกี่ยวข้องออกจากข้อมูลในเครื่องนี้</p>`, { kind: "dialog", footer: `<button type="button" class="proto-button proto-button-neutral" data-map-action="keep-parcel">ยกเลิก</button><button type="button" class="proto-button proto-button-danger" data-map-action="confirm-delete" data-parcel-id="${escape(id)}">ยืนยันลบแปลง</button>` });
     }
 
     function deleteParcel(id) {
+      const wasUser = (state().userParcels || []).some((parcel) => parcel.id === id);
       state().userParcels = (state().userParcels || []).filter((parcel) => parcel.id !== id);
-      delete state().parcels[id];
+      if (wasUser) delete state().parcels[id];
+      else state().deletedParcelIds = [...new Set([...(state().deletedParcelIds || []), id])];
       delete state().alertDelivery[id];
       if (state().selectedParcelId === id) state().selectedParcelId = parcels()[0]?.id || "p1";
       openParcelId = null;
@@ -556,9 +571,156 @@
       app.showToast("ลบแปลงออกจากข้อมูลในเครื่องแล้ว");
     }
 
+    let listSearch = "";
+    let expandedCardId = null;
+
+    function parcelDateLine(parcel) {
+      const cycle = app.parcelState(parcel.id).cycle || {};
+      if (cycle.plantedDate) return `ปลูก ${app.thaiDate(cycle.plantedDate)}`;
+      return ({ planning: "ยังไม่ได้วางแผน", planned: "วางแผนปลูกแล้ว", harvested: "เก็บเกี่ยวแล้ว" })[cycle.status] || "ยังไม่ได้วางแผน";
+    }
+
+    function parcelCards() {
+      const term = listSearch.trim().toLocaleLowerCase();
+      const rows = parcels().filter((parcel) => !term || [parcel.name, cropName(parcel.crop), varietyName(parcel.varietyId)].some((value) => String(value || "").toLocaleLowerCase().includes(term)));
+      if (!rows.length) return `<p class="proto-saved-empty">${term ? "ไม่พบแปลงที่ค้นหา" : "ยังไม่มีแปลง"}</p>`;
+      return rows.map((parcel) => {
+        const id = escape(parcel.id);
+        const open = expandedCardId === parcel.id;
+        const button = (action, label, iconName, extra = "") => `<button type="button" class="proto-parcel-action ${extra}" data-map-action="${action}" data-parcel-id="${id}">${app.icon(iconName)}${label}</button>`;
+        return `<article class="proto-saved-card${open ? " is-expanded" : ""}" data-saved-card="${id}"><button type="button" class="proto-saved-header" data-map-action="toggle-card" data-parcel-id="${id}" aria-expanded="${open}" aria-controls="proto-saved-actions-${id}"><span class="proto-saved-title"><span class="proto-saved-name">${escape(parcel.name)}</span><span class="proto-saved-summary">${escape(cropName(parcel.crop))} · ${escape(varietyName(parcel.varietyId))} · ${escape(areaText(parcel))}</span><span class="proto-saved-date">${escape(parcelDateLine(parcel))}</span></span><span class="proto-saved-chevron">${app.icon(open ? "chevron-up" : "chevron-down")}</span></button>
+          <div class="proto-saved-actions" id="proto-saved-actions-${id}" ${open ? "" : "hidden"}><div class="proto-saved-group">${button("view-parcel", "ดูแปลง", "map-location-dot", "primary")}${button("open-details", "รายละเอียด", "circle-info")}</div><div class="proto-saved-group">${button("edit-info", "แก้ไขข้อมูล", "pen-to-square")}${button("edit-boundary", "แก้ไขขอบเขต", "draw")}</div><div class="proto-saved-group proto-saved-secondary">${button("reanalyze", "วิเคราะห์ใหม่", "rotate-right")}${button("delete-parcel", "ลบ", "trash-can", "danger-quiet")}</div></div></article>`;
+      }).join("");
+    }
+
     function openParcelList() {
-      const rows = parcels().map((parcel) => `<button type="button" class="proto-map-my-parcel" data-map-action="select-parcel" data-parcel-id="${escape(parcel.id)}"><span>${app.icon("parcels")}</span><span><strong>${escape(parcel.name)}</strong><small>${escape(cropName(parcel.crop))} · ${escape(areaText(parcel))}</small></span></button>`).join("");
-      app.openOverlay("แปลงของฉัน", `<div class="proto-map-my-parcel-list">${rows || `<p>ยังไม่มีแปลง</p>`}</div>`);
+      listSearch = "";
+      if (!parcelById(expandedCardId)) expandedCardId = null;
+      app.openOverlay("แปลงของฉัน", `<div class="proto-saved-list"><input type="search" class="proto-saved-search" name="parcel-search" placeholder="ค้นหาแปลง" aria-label="ค้นหาแปลง"><div data-saved-cards>${parcelCards()}</div></div>`);
+      document.querySelector("#proto-overlay .proto-saved-search")?.addEventListener("input", (event) => {
+        listSearch = event.target.value;
+        refreshCards();
+      });
+    }
+
+    function refreshCards() {
+      const box = document.querySelector("#proto-overlay [data-saved-cards]");
+      if (box) box.innerHTML = parcelCards();
+    }
+
+    const fileCache = {};
+    let analysisToken = 0;
+    const ANALYSIS_FILES = {
+      tambon: "data/layers/tambon.geojson",
+      basin: "data/layers/basin_main.geojson",
+      subBasin: "data/layers/sub_basin_display.geojson",
+      rice: "data/layers/rice_potential_display.geojson",
+      maize: "data/layers/maize_potential_display.geojson",
+      stream: "data/layers/stream_display.geojson",
+      canal: "data/layers/irrigation_canal.geojson",
+    };
+    const SAMPLE_SOIL = {
+      S1: { series: "ชุดดินตัวอย่าง (ที่ลุ่ม)", texture: "ดินร่วนเหนียว", drainage: "ระบายน้ำค่อนข้างเลว" },
+      S2: { series: "ชุดดินตัวอย่าง (ที่ราบ)", texture: "ดินร่วน", drainage: "ระบายน้ำปานกลาง" },
+      S3: { series: "ชุดดินตัวอย่าง (ที่ดอน)", texture: "ดินร่วนปนทราย", drainage: "ระบายน้ำดี" },
+      N: { series: "ชุดดินตัวอย่าง (ที่ลาดชัน)", texture: "ดินร่วนปนกรวด", drainage: "ระบายน้ำดีมาก" },
+    };
+
+    function loadFile(url) {
+      if (!fileCache[url]) {
+        fileCache[url] = fetch(url).then((response) => {
+          if (!response.ok) throw new Error("file unavailable");
+          return response.json();
+        }).catch((error) => { delete fileCache[url]; throw error; });
+      }
+      return fileCache[url];
+    }
+
+    function resultCard(title, rows, note = "") {
+      return `<section class="proto-result-card"><h3>${escape(title)}</h3><dl>${rows.map(([label, value]) => `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join("")}</dl>${note ? `<p class="proto-map-detail-demo">${escape(note)}</p>` : ""}</section>`;
+    }
+
+    async function openAnalysis(id) {
+      const parcel = parcelById(id);
+      if (!parcel) return;
+      const token = ++analysisToken;
+      app.openOverlay(`ผลวิเคราะห์ ${parcel.name}`, `<div class="proto-analysis" data-map-analysis="${escape(id)}"><p class="proto-analysis-loading" role="status">กำลังวิเคราะห์จากแผนที่… ครั้งแรกอาจใช้เวลาสักครู่</p></div>`, { footer: `<button type="button" class="proto-button proto-button-neutral" data-map-action="back-to-list">กลับไปแปลงของฉัน</button>` });
+      const [lat, lon] = app.parcels.centroid(parcel.polygon || []);
+      const point = [lon, lat];
+      const got = {};
+      for (const [key, url] of Object.entries(ANALYSIS_FILES)) {
+        try { got[key] = (await loadFile(url)).features || []; } catch { got[key] = null; }
+        if (token !== analysisToken) return;
+      }
+      const failed = "โหลดข้อมูลไม่สำเร็จ";
+      const at = (key, read) => got[key] === null ? failed : (read(app.parcels.featureAt(got[key], point)?.properties) || "ไม่มีข้อมูล");
+      const suit = (key) => {
+        if (got[key] === null) return { text: failed, code: null };
+        const code = String(app.parcels.featureAt(got[key], point)?.properties?.suitabilit || "").trim().toUpperCase();
+        const label = suitability.find((item) => item[0] === code)?.[2];
+        return { text: label ? `${code} · ${label} (กลางแปลง)` : "ไม่มีข้อมูล", code: label ? code : null };
+      };
+      const near = (key, nameOf) => {
+        if (got[key] === null) return [failed, failed];
+        const found = app.parcels.nearestLine(got[key], point);
+        if (!found) return ["ไม่มีข้อมูล", "ไม่มีข้อมูล"];
+        const metres = Math.round(found.distanceM / 10) * 10;
+        return [nameOf(found.feature.properties || {}) || "ไม่มีชื่อ", metres >= 1000 ? `${app.thaiNumber(metres / 1000, 1)} กม.` : `${app.thaiNumber(metres)} ม.`];
+      };
+      const rice = suit("rice");
+      const maize = suit("maize");
+      const cropCode = (parcel.crop === "maize" ? maize : rice).code;
+      const soil = parcel.soil ? { series: parcel.soil.series, texture: parcel.soil.texture, drainage: parcel.soil.drainage } : (SAMPLE_SOIL[cropCode] || SAMPLE_SOIL.S2);
+      const target = app.parcelState(id);
+      target.analysis = { soil, at: new Date().toISOString() };
+      app.save();
+      const [streamName, streamDistance] = near("stream", (p) => p.STR_NAME_T);
+      const [canalName, canalDistance] = near("canal", (p) => p.str_name_t);
+      const water = (target.water?.sources || []).map((key) => ({ rain: "น้ำฝน", irrigation: "ระบบชลประทาน", surface: "แม่น้ำ / ลำห้วย / คลองธรรมชาติ", pond: "สระ / บ่อกักเก็บน้ำ" }[key] || key)).join(" · ") || "ยังไม่ได้บอก";
+      const html = resultCard("ข้อมูลพื้นที่แปลง", [
+        ["ชื่อแปลง", parcel.name], ["การใช้น้ำในแปลง", water], ["พื้นที่", areaText(parcel)],
+        ["พิกัดแปลง", `${lat.toFixed(5)}, ${lon.toFixed(5)}`],
+        ["ตำบล", at("tambon", (p) => p?.tambon)], ["อำเภอ", at("tambon", (p) => p?.amphoe)],
+        ["ลุ่มน้ำหลัก", at("basin", (p) => p?.basin_name)], ["ลุ่มน้ำย่อย", at("subBasin", (p) => p?.sub_basi_1)],
+      ]) + resultCard("ความเหมาะสมของที่ดิน", [["ข้าว", rice.text], ["ข้าวโพด", maize.text]], "แหล่งข้อมูล: กรมพัฒนาที่ดิน")
+        + resultCard("ข้อมูลดิน", [["ชุดดิน", soil.series], ["เนื้อดิน", soil.texture], ["การระบายน้ำ", soil.drainage]], "ตัวอย่าง · แอปจริงดึงจากชุดดิน กรมพัฒนาที่ดิน")
+        + resultCard("ข้อมูลน้ำ", [["ลำน้ำใกล้ที่สุด", streamName], ["ระยะห่างลำน้ำ", streamDistance], ["คลองชลประทานใกล้ที่สุด", canalName], ["ระยะห่างคลอง", canalDistance]], "ระยะเป็นเส้นตรงจากกลางแปลง")
+        + `<p class="proto-hint">แอปจริงมีเพิ่ม: ประวัติภัย อากาศ และรูปแปลง</p>`;
+      const box = document.querySelector(`#proto-overlay [data-map-analysis="${id}"]`);
+      if (box) box.innerHTML = html;
+    }
+
+    function openEditInfo(id) {
+      const parcel = parcelById(id);
+      if (!parcel) return;
+      const cycle = app.parcelState(id).cycle || {};
+      const canDate = ["planted", "harvested"].includes(cycle.status);
+      const crops = [{ id: "rice", label: "ข้าว" }, { id: "maize", label: "ข้าวโพด" }];
+      const varieties = Object.entries(app.data.varieties).filter(([, variety]) => variety.crop === parcel.crop);
+      const body = `<div class="proto-map-draw-form" data-map-edit-info="${escape(id)}"><label class="proto-field">ชื่อแปลง<input name="edit-name" value="${escape(parcel.name)}" required></label><fieldset class="proto-map-draw-crops"><legend>ชนิดพืช</legend>${crops.map((item) => `<label class="proto-map-crop-choice"><input type="radio" name="draw-parcel-crop" value="${item.id}" ${parcel.crop === item.id ? "checked" : ""}>${item.label}</label>`).join("")}</fieldset><label class="proto-field">พันธุ์<select name="draw-parcel-variety">${varieties.map(([vid, variety]) => `<option value="${escape(vid)}" ${vid === parcel.varietyId ? "selected" : ""}>${escape(variety.name)}</option>`).join("")}</select></label>${canDate ? `<label class="proto-field">วันที่ปลูก<input type="date" name="edit-planted" value="${escape(cycle.plantedDate || "")}"></label>` : `<p class="proto-hint">วันที่ปลูก: ยังไม่ได้ปลูก · ยืนยันวันปลูกได้ในแผนปลูก</p>`}<label class="proto-field">หมายเหตุ<textarea name="edit-note" placeholder="ถ้ามี">${escape(parcel.note || "")}</textarea></label><p class="proto-map-detail-demo">บันทึกในต้นแบบบนเครื่องนี้เท่านั้น</p></div>`;
+      app.openOverlay("แก้ไขข้อมูลแปลง", body, { footer: `<button type="button" class="proto-button proto-button-neutral" data-map-action="back-to-list">ยกเลิก</button><button type="button" class="proto-button proto-button-primary" data-map-action="save-info" data-parcel-id="${escape(id)}">บันทึกแก้ไข</button>` });
+      document.querySelectorAll('#proto-overlay [name="draw-parcel-crop"]').forEach((input) => input.addEventListener("change", onDrawCropChanged));
+    }
+
+    function saveInfo(id) {
+      const form = document.querySelector("#proto-overlay [data-map-edit-info]");
+      const parcel = parcelById(id);
+      if (!form || !parcel) return;
+      const name = form.querySelector('[name="edit-name"]').value.trim();
+      if (!name) return app.showToast("กรอกชื่อแปลงก่อนบันทึก");
+      const crop = form.querySelector('[name="draw-parcel-crop"]:checked')?.value || parcel.crop;
+      const varietyId = form.querySelector('[name="draw-parcel-variety"]')?.value || parcel.varietyId;
+      const commodityId = crop === parcel.crop ? parcel.commodityId : crop === "maize" ? "maize_feed" : "rice_jasmine";
+      const note = form.querySelector('[name="edit-note"]').value.trim();
+      const info = { name, crop, varietyId, commodityId, note };
+      if (parcel.user) Object.assign(state().userParcels.find((item) => item.id === id), info);
+      else app.parcelState(id).info = info;
+      const planted = form.querySelector('[name="edit-planted"]')?.value;
+      if (planted) app.parcelState(id).cycle.plantedDate = planted;
+      app.save();
+      expandedCardId = id;
+      openParcelList();
+      app.showToast("บันทึกแก้ไขแล้ว (เก็บในเครื่องนี้)");
     }
 
     function onMapAction(event) {
@@ -578,7 +740,21 @@
         app.showToast("แสดงตำแหน่งแปลงที่เลือก");
       } else if (action === "toggle-layer") toggleLayer(button.dataset.layerId);
       else if (action === "open-plan") { openParcelId = null; app.go(`#plan/${encodeURIComponent(id)}`); }
-      else if (action === "select-parcel") {
+      else if (action === "toggle-card") { expandedCardId = expandedCardId === id ? null : id; refreshCards(); }
+      else if (action === "view-parcel") {
+        state().selectedParcelId = id;
+        openParcelId = null;
+        expandedCardId = id;
+        app.closeOverlay();
+        app.save();
+        app.render();
+        const parcel = parcelById(id);
+        if (parcel && map) map.fitBounds(leafletPoints(parcel), { padding: [40, 40], maxZoom: 17 });
+      } else if (action === "edit-info") openEditInfo(id);
+      else if (action === "save-info") saveInfo(id);
+      else if (action === "back-to-list") openParcelList();
+      else if (action === "reanalyze") openAnalysis(id);
+      else if (action === "open-details" || action === "select-parcel") {
         state().selectedParcelId = id;
         openParcelId = id;
         app.closeOverlay();

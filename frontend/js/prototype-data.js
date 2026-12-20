@@ -17,24 +17,24 @@
       {
         id: "p1", name: "แปลงนาบ้านสันป่าม่วง", crop: "rice", varietyId: "kdml105",
         areaRai: 6.25, areaText: "6 ไร่ 1 งาน", polygon: [[19.10145, 99.86835], [19.10150, 99.86920], [19.10085, 99.86935], [19.10050, 99.86880], [19.10070, 99.86830]],
-        facts: { soil: "ดินร่วน", drainage: "ระบายช้า", irrigation: "อาศัยน้ำฝน", limits: [] },
-        soil: { series: "ชุดดินพะเยา", drainage: "ระบายน้ำค่อนข้างเลว", suitability: "เหมาะสมปานกลาง" }, floodYears5: "ไม่พบพื้นที่น้ำท่วมซ้ำซากในข้อมูลสาธิต",
+        facts: { soil: "ไม่ทราบ", drainage: "ไม่ทราบ", limits: [] },
+        soil: { series: "ชุดดินพะเยา", texture: "ดินร่วนเหนียว", drainage: "ระบายน้ำค่อนข้างเลว", suitability: "เหมาะสมปานกลาง" }, floodYears5: "ไม่พบพื้นที่น้ำท่วมซ้ำซากในข้อมูลสาธิต",
         water: { sources: ["rain", "surface"], other: "", confirmed: false, access: "unsure", fromMonth: null, toMonth: null, limits: "", confirmedBy: null, confirmedAt: null },
         initialStatus: "planning", method: "นาดำ", commodityId: "rice_jasmine",
       },
       {
         id: "p2", name: "แปลงข้าวโพดดอยหลวง", crop: "maize", maizeType: "feed", varietyId: "ns3",
         areaRai: 8, areaText: "8 ไร่", polygon: [[19.13160, 99.95140], [19.13165, 99.95255], [19.13050, 99.95270], [19.13040, 99.95150], [19.13100, 99.95120]],
-        facts: { soil: "ดินเหนียว", drainage: "ระบายดี", irrigation: "ไม่ทราบ", limits: [] },
-        soil: { series: "ชุดดินเชียงราย", drainage: "ระบายน้ำดี", suitability: "เหมาะสมปานกลาง" }, floodYears5: "ไม่พบพื้นที่น้ำท่วมซ้ำซากในข้อมูลสาธิต",
+        facts: { soil: "ไม่ทราบ", drainage: "ไม่ทราบ", limits: [] },
+        soil: { series: "ชุดดินเชียงราย", texture: "ดินร่วนปนทราย", drainage: "ระบายน้ำดี", suitability: "เหมาะสมปานกลาง" }, floodYears5: "ไม่พบพื้นที่น้ำท่วมซ้ำซากในข้อมูลสาธิต",
         water: { sources: ["rain"], other: "", confirmed: true, access: "no", fromMonth: null, toMonth: null, limits: "ไม่มีน้ำเสริม", confirmedBy: { role: "เกษตรกร", name: "ผู้ใช้ตัวอย่าง" }, confirmedAt: "ข้อมูลสาธิต" },
         initialStatus: "planning", method: "หยอดเมล็ด", commodityId: "maize_feed",
       },
       {
         id: "p3", name: "แปลงนาชลประทานแม่ต๋ำ", crop: "rice", varietyId: "rd_maejo2",
         areaRai: 4.5, areaText: "4 ไร่ 2 งาน", polygon: [[19.10305, 99.86985], [19.10300, 99.87060], [19.10235, 99.87065], [19.10230, 99.86990]],
-        facts: { soil: "ดินร่วนปนทราย", drainage: "ระบายดี", irrigation: "คลองชลประทาน", limits: [] },
-        soil: { series: "ชุดดินแม่สาย", drainage: "ระบายน้ำเลว", suitability: "เหมาะสมปานกลาง" }, floodYears5: "น้ำท่วม 1 ปี จากข้อมูลสาธิต",
+        facts: { soil: "ไม่ทราบ", drainage: "ไม่ทราบ", limits: [] },
+        soil: { series: "ชุดดินแม่สาย", texture: "ดินเหนียว", drainage: "ระบายน้ำเลว", suitability: "เหมาะสมปานกลาง" }, floodYears5: "น้ำท่วม 1 ปี จากข้อมูลสาธิต",
         water: { sources: ["irrigation"], other: "", confirmed: true, access: "yes", fromMonth: 6, toMonth: 11, limits: "รอบส่งน้ำ 7 วัน", confirmedBy: { role: "เจ้าหน้าที่เกษตร", name: "ผู้ยืนยันตัวอย่าง" }, confirmedAt: "ข้อมูลสาธิต" },
         initialStatus: "planted", plantedDaysAgo: 40, method: "นาดำ", commodityId: "rice_jasmine",
         seedActivities: [
@@ -67,7 +67,6 @@
     factChoices: {
       soil: { label: "ชนิดดิน", choices: ["ไม่ทราบ", "ดินเหนียว", "ดินร่วน", "ดินทราย", "ดินร่วนปนทราย"] },
       drainage: { label: "การระบายน้ำ", choices: ["ไม่ทราบ", "น้ำขังนาน", "ระบายช้า", "ระบายดี"] },
-      irrigation: { label: "วิธีให้น้ำ", choices: ["ไม่ทราบ", "อาศัยน้ำฝน", "สูบจากลำห้วยหรือบ่อ", "คลองชลประทาน", "บ่อบาดาล"] },
       limits: { label: "ข้อจำกัด", choices: ["น้ำท่วมบ่อย", "แล้งบ่อย", "ที่ลาดชัน", "เข้าถึงยาก", "ไม่มี"], multiple: true },
     },
     activityTypes: [
