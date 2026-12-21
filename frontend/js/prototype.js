@@ -11,7 +11,7 @@
   const tabNames = { map: "แผนที่", plan: "แผนปลูก", price: "ราคา", ask: "ถาม" };
   const outputUnits = { tons: "ตัน", revenue: "บาท", cashCost: "บาท", totalCost: "บาท", cashProfit: "บาท", netPerRai: "บาท/ไร่", breakEven: "บาท/ตัน" };
   const months = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-  const waterNames = { rain: "น้ำฝน", irrigation: "ระบบชลประทาน", surface: "แม่น้ำ / ลำห้วย / คลองธรรมชาติ", pond: "สระ / บ่อกักเก็บน้ำ" };
+  const waterNames = { rain: "น้ำฝน", irrigation: "ระบบชลประทาน", surface: "แม่น้ำ / ลำห้วย / คลองธรรมชาติ", pond: "สระ / บ่อกักเก็บน้ำ", groundwater: "น้ำบาดาล" };
   const costNames = { seed: "เมล็ดพันธุ์", fertilizer: "ปุ๋ย", hiredLabor: "แรงงานจ้าง", householdLabor: "แรงงานครัวเรือน", machinery: "เครื่องจักร", water: "น้ำ", transport: "ขนส่ง", other: "อื่น ๆ" };
   const customGlyphs = {
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3.4" fill="#fff"/><rect x="6.6" y="2.4" width="2.8" height="5.2" rx="1.4" fill="#fff"/><rect x="14.6" y="2.4" width="2.8" height="5.2" rx="1.4" fill="#fff"/><path d="M3.8 10h16.4" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="14" r="1.4" fill="#000"/><circle cx="12" cy="14" r="1.4" fill="#000"/><circle cx="16" cy="14" r="1.4" fill="#000"/><circle cx="8" cy="17.6" r="1.4" fill="#000"/><circle cx="12" cy="17.6" r="1.4" fill="#000"/>',
@@ -52,6 +52,7 @@
   let chatMessages = [];
   let photoUrl = null;
   let route = { tab: "map", draw: false };
+  let lastRenderKey = "";
   let mapController = null;
   let planController = null;
   let tabBarForcedHidden = false;
@@ -228,7 +229,7 @@
 
   const appContext = {
     state: () => state, save, render, today: () => today(), data: DATA, logic: LOGIC, parcels: PARCELS, live: LIVE,
-    icon, showToast, openOverlay, closeOverlay, go, allParcels,
+    icon, showToast, openOverlay, closeOverlay, go, allParcels, setCloseGuard,
     parcelState: (id) => parcelState(id), setTabBarHidden, openWaterSheet,
     liveForecast: (id) => liveForecast(allParcels().find((item) => item.id === id) || currentParcel()),
     liveHistory: (id) => liveHistory(allParcels().find((item) => item.id === id) || currentParcel()),
@@ -253,6 +254,11 @@
     const variety = varietyFor(cycle.plan?.variety || parcel.varietyId);
     const dateLine = state.simulatedDate ? `<button class="proto-simbar" data-proto-action="real-date">วันที่จำลอง: ${esc(thaiDate(state.simulatedDate))} · ใช้วันที่จริง</button>` : "";
     const stale = state.degraded ? `<div class="proto-banner">โหมดจำลองขัดข้อง · หยุดสรุปที่ต้องใช้พยากรณ์ล่าสุด</div>` : "";
+    // Keep the reader's place when the same screen is redrawn after a save or a choice.
+    const renderKey = `${route.tab}|${route.parcelId || ""}|${route.tab === "price" ? marketMode : ""}`;
+    const previousMain = app.querySelector("#proto-main");
+    const keepScroll = previousMain && renderKey === lastRenderKey ? previousMain.scrollTop : 0;
+    lastRenderKey = renderKey;
     if (mapController?.destroy) mapController.destroy();
     if (planController?.destroy) planController.destroy();
     const activeTab = route.tab;
@@ -276,6 +282,7 @@
       if (route.parcelId) planController.renderParcel(host, route.parcelId); else planController.renderList(host);
     }
     if (activeTab === "price" && marketMode === "profit") refreshProfitOutputs();
+    if (keepScroll) { const main = app.querySelector("#proto-main"); if (main) main.scrollTop = keepScroll; }
     requestLive();
   }
 
@@ -317,7 +324,9 @@
     const selectedIndex = Math.max(0, Math.min(lastIndex, marketSelectedIndex));
     const delta = LOGIC.priceDelta(realPrices ? values : priceData.series);
     const deltaBase = points.length >= 2 ? ` (${points[lastIndex].label} เทียบ ${points[lastIndex - 1].label})` : "";
-    const deltaText = delta.pct == null || delta.pct === 0 ? `0%${deltaBase}` : `${delta.dir === "up" ? "▲" : "▼"} ${Math.abs(delta.pct).toFixed(1).replace(/\.0$/, "")}%${deltaBase}`;
+    const deltaSeries = realPrices ? values : priceData.series;
+    const deltaBaht = deltaSeries.length >= 2 ? Math.round(Number(deltaSeries[deltaSeries.length - 1]) - Number(deltaSeries[deltaSeries.length - 2])) : null;
+    const deltaText = !deltaBaht ? `ราคาเท่าเดิม${deltaBase}` : `${deltaBaht > 0 ? "▲ ขึ้น" : "▼ ลง"} ${thaiNumber(Math.abs(deltaBaht))} บาท${deltaBase}`;
     const chart = points.map((point, index) => {
       const value = point.value;
       const height = 12 + (maxValue === minValue ? 50 : (value - minValue) / (maxValue - minValue) * 65);
@@ -327,9 +336,9 @@
     const realMarkets = isReal(markets) && Array.isArray(markets.data) && markets.data.length ? markets.data : null;
     const buyers = DATA.buyers[marketCommodity] || [];
     const freshness = state.degraded ? `ราคาล่าสุด ${thaiDate(LOGIC.addDays(today(), -3))} · รออัปเดต`
-      : realPrices ? `ราคาเฉลี่ยทั้งประเทศ · สศก. (NABC) · ไฟล์ที่ดึงไว้ ${thaiTime(prices.fetchedAt)}`
+      : realPrices ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · ไฟล์ที่ดึงไว้ ${thaiTime(prices.fetchedAt)}`
         : `ราคาเฉลี่ยทั้งประเทศ · สศก. · อัปเดต ${thaiDate(today())} · ข้อมูลสาธิต`;
-    const title = cycle.status === "harvested" && cycle.harvest ? `<section class="proto-section"><h2 class="proto-section-title">ผลจริงรอบนี้</h2><dl class="proto-output-list"><div class="proto-output-pair"><dt>ผลผลิต</dt><dd>${thaiNumber(cycle.harvest.yieldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ราคาขาย</dt><dd>${thaiNumber(cycle.harvest.priceBahtPerTon)} บาท/ตัน</dd></div><div class="proto-output-pair"><dt>ต้นทุนจริง</dt><dd>${thaiNumber(cycle.harvest.actualCostBaht)} บาท</dd></div><div class="proto-output-pair"><dt>กำไรสุทธิ</dt><dd>${thaiNumber(cycle.harvest.yieldKg / 1000 * cycle.harvest.priceBahtPerTon - cycle.harvest.actualCostBaht)} บาท</dd></div></dl></section>` : "";
+    const title = cycle.status === "harvested" && cycle.harvest ? `<section class="proto-section"><h2 class="proto-section-title">ผลจริงรอบนี้</h2><dl class="proto-output-list"><div class="proto-output-pair"><dt>ผลผลิต</dt><dd>${thaiNumber(cycle.harvest.yieldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ราคาขาย</dt><dd>${thaiNumber(cycle.harvest.priceBahtPerTon)} บาท/ตัน</dd></div><div class="proto-output-pair"><dt>ต้นทุนจริง</dt><dd>${thaiNumber(cycle.harvest.actualCostBaht)} บาท</dd></div><div class="proto-output-pair"><dt>ขายแล้ว</dt><dd>${thaiNumber(cycle.harvest.soldKg || 0)} กก.</dd></div><div class="proto-output-pair"><dt>กำไร (จากที่ขายได้จริง)</dt><dd>${thaiNumber((Number(cycle.harvest.soldKg) || 0) / 1000 * Number(cycle.harvest.priceBahtPerTon || 0) - Number(cycle.harvest.actualCostBaht || 0))} บาท</dd></div></dl></section>` : "";
     const outputs = LOGIC.computeProfit(estimate);
     const latestValue = realPrices?.weekly ? Math.round(realPrices.weekly.value) : values[lastIndex];
     const selectedMonth = points[selectedIndex]?.full || "";
@@ -345,7 +354,7 @@
     const buyerTitle = realMarkets ? "จุดรับซื้อ · ราคารายวัน สศก." : "จุดรับซื้อใกล้แปลง";
     return `<div class="proto-pane"><div class="proto-segmented" role="group" aria-label="มุมมองตลาด"><button data-proto-action="market-price" aria-pressed="${marketMode === "price"}">ราคา</button><button data-proto-action="market-calc" aria-pressed="${marketMode === "profit"}">คำนวณกำไร</button></div>
       ${marketMode === "price" ? `<section class="proto-section proto-price-card"><div class="proto-price-eyebrow">${esc(priceData.label)} · ${esc(priceData.moisture)}</div><div class="proto-price-line"><strong>${thaiNumber(latestValue)}</strong><span>${esc(priceData.unit)}</span><span class="proto-price-delta proto-delta-${delta.dir}">${deltaText}</span></div><p class="proto-price-caption">${priceCaption}</p><label class="proto-field">สินค้า<select data-proto-input="market-commodity">${commodityKeys.map((key) => `<option value="${key}" ${key === marketCommodity ? "selected" : ""}>${esc(DATA.prices[key].label)}</option>`).join("")}</select></label><p class="proto-chart-selected" aria-live="polite">ราคาเฉลี่ยเดือน ${selectedMonth} · ${thaiNumber(selectedValue)} บาท/ตัน</p><div class="proto-chart" aria-label="ราคาเฉลี่ย ${values.length} เดือน">${chart}</div><p class="proto-hint">แตะหรือเลือกแท่งเพื่ออ่านราคา</p></section>
-      <section class="proto-section"><h2 class="proto-section-title">${buyerTitle}</h2><div class="proto-rows">${buyerRows}</div></section><section class="proto-section"><button class="proto-profit-summary" data-proto-action="market-calc"><span class="proto-row-icon">${icon("chart")}</span><span class="proto-row-text"><strong>ประมาณกำไรรอบนี้</strong><small>กำไรสุทธิ ${thaiNumber(outputs.netProfit)} บาท · ราคาคุ้มทุน ${thaiNumber(outputs.breakEven)} บาท/ตัน</small></span><span class="proto-row-chevron">${icon("chevron-down")}</span></button></section>${title}${renderFooter(freshness, { fresh: true, stale: state.degraded })}` : `${renderProfitForm(estimate)}${renderFooter(freshness, { fresh: true, stale: state.degraded })}`}</div>`;
+      <section class="proto-section"><h2 class="proto-section-title">${buyerTitle}</h2><div class="proto-rows">${buyerRows}</div></section><section class="proto-section"><button class="proto-profit-summary" data-proto-action="market-calc"><span class="proto-row-icon">${icon("chart")}</span><span class="proto-row-text"><strong>${cycle.status === "harvested" ? "ประมาณการก่อนขาย (ไม่ใช่ผลจริง)" : "ประมาณกำไรรอบนี้"}</strong><small>ประมาณ ${thaiNumber(outputs.netProfit)} บาท · ราคาคุ้มทุน ${thaiNumber(outputs.breakEven)} บาท/ตัน</small></span><span class="proto-row-chevron">${icon("chevron-down")}</span></button></section>${title}${renderFooter(freshness, { fresh: true, stale: state.degraded })}` : `${renderProfitForm(estimate)}${renderFooter(freshness, { fresh: true, stale: state.degraded })}`}</div>`;
   }
 
   function renderProfitForm(estimate) {
@@ -425,7 +434,11 @@
     if (focusable) requestAnimationFrame(() => focusable.focus());
   }
 
+  let closeGuard = null;
+  function setCloseGuard(fn) { closeGuard = typeof fn === "function" ? fn : null; }
+
   function closeOverlay() {
+    closeGuard = null;
     if (photoUrl && activeSheet === "photo") clearPhotoPreview();
     overlay.hidden = true;
     overlay.replaceChildren();
@@ -461,10 +474,99 @@
     openOverlay("เมนู", body);
   }
 
+  let tambonList = null;
+  let tambonLoad = null;
+
+  // Tambon/amphoe names for the address picker, read once from the existing layer file.
+  function loadTambonList() {
+    if (tambonList) return Promise.resolve(tambonList);
+    if (!tambonLoad) {
+      tambonLoad = fetch("data/layers/tambon.geojson")
+        .then((response) => { if (!response.ok) throw new Error("tambon"); return response.json(); })
+        .then((body) => {
+          const byAmphoe = {};
+          (body.features || []).forEach((feature) => {
+            const amphoe = String(feature.properties?.amphoe || "").trim();
+            const tambon = String(feature.properties?.tambon || "").trim();
+            if (!amphoe || !tambon) return;
+            (byAmphoe[amphoe] = byAmphoe[amphoe] || new Set()).add(tambon);
+          });
+          tambonList = Object.fromEntries(Object.keys(byAmphoe).sort((a, b) => a.localeCompare(b, "th")).map((amphoe) => [amphoe, [...byAmphoe[amphoe]].sort((a, b) => a.localeCompare(b, "th"))]));
+          return tambonList;
+        })
+        .catch(() => { tambonLoad = null; return null; });
+    }
+    return tambonLoad;
+  }
+
+  function addressFields(address, list) {
+    if (!list) {
+      const text = [address.tambon, address.amphoe].filter(Boolean).join(" ");
+      return `<label class="proto-field">ตำบล อำเภอ<input name="accountAreaText" value="${esc(text)}" placeholder="เช่น ต.บ้านถ้ำ อ.ดอกคำใต้"></label>`;
+    }
+    const amphoeOptions = Object.keys(list).map((name) => `<option value="${esc(name)}" ${name === address.amphoe ? "selected" : ""}>${esc(name)}</option>`).join("");
+    const tambons = list[address.amphoe] || [];
+    const tambonOptions = tambons.map((name) => `<option value="${esc(name)}" ${name === address.tambon ? "selected" : ""}>${esc(name)}</option>`).join("");
+    return `<label class="proto-field">อำเภอ<select name="accountAmphoe" data-proto-input="account-amphoe"><option value="">— เลือกอำเภอ —</option>${amphoeOptions}</select></label>
+      <label class="proto-field">ตำบล<select name="accountTambon" ${address.amphoe ? "" : "disabled"}><option value="">${address.amphoe ? "— เลือกตำบล —" : "เลือกอำเภอก่อน"}</option>${tambonOptions}</select></label>`;
+  }
+
+  function accountBody(profile, list) {
+    const address = profile.address || {};
+    return `<form class="proto-account-form" data-proto-account-form novalidate>
+      <div class="proto-detail-pair proto-account-line"><span>ชื่อใน LINE</span><strong>${esc(profile.lineName || "")}</strong></div>
+      <div class="proto-account-names">
+        <label class="proto-field">ชื่อ *<input name="accountFirstName" value="${esc(profile.firstName || "")}" autocomplete="given-name" required></label>
+        <label class="proto-field">นามสกุล *<input name="accountLastName" value="${esc(profile.lastName || "")}" autocomplete="family-name" required></label>
+      </div>
+      <label class="proto-field">โทรศัพท์<input name="accountPhone" type="tel" inputmode="tel" value="${esc(profile.phone || "")}" autocomplete="tel"></label>
+      <fieldset class="proto-account-address"><legend>ที่อยู่ (ไม่บังคับ)</legend>
+        <label class="proto-field">จังหวัด<input name="accountProvince" value="พะเยา" readonly aria-readonly="true" tabindex="-1" class="proto-field-fixed"></label>
+        <div class="proto-account-area" data-proto-account-area>${addressFields(address, list)}</div>
+        <label class="proto-field">บ้านเลขที่ หมู่<input name="accountAddressLine" value="${esc(address.line || "")}" placeholder="เช่น 12 หมู่ 3"></label>
+      </fieldset>
+      <p class="proto-form-error" data-proto-account-error hidden></p>
+      <p class="proto-hint">ข้อมูลสาธิต · ไม่ได้เชื่อมบัญชีจริง</p>
+    </form>`;
+  }
+
   function openAccountSheet() {
     const profile = state.profile || {};
-    const body = `<dl class="proto-detail-list"><div class="proto-detail-pair"><dt>ชื่อ</dt><dd>${esc(profile.name || "ลุงสม ใจดี")}</dd></div><div class="proto-detail-pair"><dt>โทรศัพท์</dt><dd>${esc(profile.phone || "08x-xxx-1234")}</dd></div><div class="proto-detail-pair"><dt>ชื่อใน LINE</dt><dd>${esc(profile.lineName || "ลุงสม")}</dd></div></dl><p class="proto-hint">ข้อมูลสาธิต · ไม่ได้เชื่อมบัญชีจริง</p>`;
-    openOverlay("บัญชี", body);
+    openOverlay("บัญชี", accountBody(profile, tambonList), { footer: `<button class="proto-button proto-button-primary proto-primary-cta" data-proto-action="account-save">บันทึก</button>` });
+    if (!tambonList) loadTambonList().then((list) => {
+      const area = overlay.querySelector("[data-proto-account-area]");
+      if (list && area) area.innerHTML = addressFields(profile.address || {}, list);
+    });
+  }
+
+  function onAccountAmphoeChange(select) {
+    const area = overlay.querySelector("[data-proto-account-area]");
+    if (!area || !tambonList) return;
+    area.innerHTML = addressFields({ amphoe: select.value, tambon: "" }, tambonList);
+    area.querySelector('[name="accountTambon"]:not([disabled])')?.focus();
+  }
+
+  function saveAccountForm() {
+    const form = overlay.querySelector("[data-proto-account-form]");
+    if (!form) return;
+    const value = (name) => String(form.querySelector(`[name="${name}"]`)?.value || "").trim();
+    const firstName = value("accountFirstName");
+    const lastName = value("accountLastName");
+    const error = form.querySelector("[data-proto-account-error]");
+    if (!firstName || !lastName) {
+      error.textContent = "กรุณากรอกชื่อและนามสกุล";
+      error.hidden = false;
+      form.querySelector(firstName ? '[name="accountLastName"]' : '[name="accountFirstName"]')?.focus();
+      return;
+    }
+    const areaText = value("accountAreaText");
+    const address = form.querySelector('[name="accountAmphoe"]')
+      ? { line: value("accountAddressLine"), amphoe: value("accountAmphoe"), tambon: value("accountTambon") }
+      : { line: value("accountAddressLine"), amphoe: "", tambon: areaText };
+    state.profile = { ...state.profile, firstName, lastName, phone: value("accountPhone"), address };
+    save();
+    closeOverlay();
+    showToast("บันทึกบัญชีแล้ว (เก็บในเครื่องนี้)");
   }
 
   function openAlertSettings() {
@@ -503,8 +605,8 @@
     const rows = [
       ["พยากรณ์ฝน 3 วัน", liveForecast(parcel), "Open-Meteo · CC BY 4.0 · ใช้ได้เฉพาะงานไม่เชิงพาณิชย์", "https://open-meteo.com/"],
       ["ฝนรายวันย้อนหลัง 2559–2568", liveHistory(parcel), "NASA POWER · กริดราว 50 กม.", "https://power.larc.nasa.gov/"],
-      [`ราคา ${DATA.prices[commodity]?.label || ""}`, livePrices(commodity), "สศก. (NABC) · ราคาเฉลี่ยทั้งประเทศ · CC BY-NC · เบราว์เซอร์เรียก API ตรงไม่ได้ จึงใช้ไฟล์ที่ดึงไว้", "https://catalog.oae.go.th/"],
-      ["ราคารายจุดรับซื้อ", liveMarkets(commodity), commodity === "maize_feed" ? "สศก. (NABC) · ราคารายวัน · CC BY-NC" : "มีเฉพาะข้าวโพดเลี้ยงสัตว์ · สินค้านี้ใช้ข้อมูลสาธิต", "https://catalog.oae.go.th/"],
+      [`ราคา ${DATA.prices[commodity]?.label || ""}`, livePrices(commodity), "สศก. · ราคาเฉลี่ยทั้งประเทศ · CC BY-NC · เบราว์เซอร์เรียก API ตรงไม่ได้ จึงใช้ไฟล์ที่ดึงไว้", "https://catalog.oae.go.th/"],
+      ["ราคารายจุดรับซื้อ", liveMarkets(commodity), commodity === "maize_feed" ? "สศก. · ราคารายวัน · CC BY-NC" : "มีเฉพาะข้าวโพดเลี้ยงสัตว์ · สินค้านี้ใช้ข้อมูลสาธิต", "https://catalog.oae.go.th/"],
       ["เกณฑ์ปฏิทินปลูก", { status: "reference" }, "กรมการข้าว · กรมวิชาการเกษตร · ค่าตั้งต้น รอผู้เชี่ยวชาญยืนยัน", "https://rkb.ricethailand.go.th/"],
     ];
     const body = `<div class="proto-source-list">${rows.map(([title, result, note, url]) => {
@@ -517,14 +619,14 @@
 
   function openWaterSheet() {
     const water = waterFor();
-    const sourceIds = ["rain", "irrigation", "surface", "pond"];
+    const sourceIds = ["rain", "irrigation", "surface", "pond", "groundwater"];
     const sourceLabels = { ...waterNames, other: "อื่น ๆ" };
     const access = water.access || "unsure";
     const roles = ["เกษตรกร", "เจ้าหน้าที่เกษตร"];
     const currentRole = water.confirmedBy?.role || "เกษตรกร";
     const sourceSummary = (water.sources || []).map((key) => waterNames[key]).concat(water.other ? [water.other] : []).filter(Boolean);
     const sourceChoices = `<div class="proto-choice-list">${sourceIds.concat("other").map((key) => `<label class="proto-choice"><input type="checkbox" name="waterSource" value="${key}" ${(water.sources || []).includes(key) || (key === "other" && water.other) ? "checked" : ""}>${sourceLabels[key]}</label>`).join("")}</div><label class="proto-field">ระบุแหล่งน้ำอื่น ๆ<input name="waterOther" value="${esc(water.other || "")}" placeholder="ถ้ามี"></label>`;
-    const sources = `<details class="proto-water-sources" ${sourceSummary.length ? "" : "open"}><summary><span class="proto-water-sources-label">แหล่งน้ำ</span><strong>${sourceSummary.length ? esc(sourceSummary.join(" · ")) : "ยังไม่ได้บอก"}</strong><span class="proto-water-sources-edit">แก้แหล่งน้ำ</span></summary>${sourceChoices}</details>`;
+    const sources = `<details class="proto-water-sources" ${sourceSummary.length ? "" : "open"}><summary><span class="proto-water-sources-label">แหล่งน้ำ ${sourceSummary.length ? "" : "* เลือกอย่างน้อย 1 อย่าง"}</span><strong>${sourceSummary.length ? esc(sourceSummary.join(" · ")) : "ยังไม่ได้บอก"}</strong><span class="proto-water-sources-edit">แก้แหล่งน้ำ</span></summary>${sourceChoices}</details>`;
     const body = `<div class="proto-form-grid proto-water-form">${sources}
       <fieldset class="proto-fieldset"><legend>1. นอกจากฝน แปลงนี้มีน้ำใช้ไหม</legend><div class="proto-choice-list">${[["yes", "มี ใช้ได้"], ["no", "ไม่มี ใช้น้ำฝนอย่างเดียว"], ["unsure", "ไม่แน่ใจ"]].map(([value, label]) => `<label class="proto-choice"><input type="radio" name="waterAccess" value="${value}" ${access === value ? "checked" : ""}>${label}</label>`).join("")}</div></fieldset>
       <div class="proto-water-when-yes"><fieldset class="proto-fieldset"><legend>2. ใช้ได้ช่วงเดือนไหน</legend><div class="proto-inline-fields"><label class="proto-field">ตั้งแต่<select name="fromMonth"><option value="">เลือกเดือน</option>${months.map((month, i) => `<option value="${i + 1}" ${Number(water.fromMonth) === i + 1 ? "selected" : ""}>${month}</option>`).join("")}</select></label><label class="proto-field">ถึง<select name="toMonth"><option value="">เลือกเดือน</option>${months.map((month, i) => `<option value="${i + 1}" ${Number(water.toMonth) === i + 1 ? "selected" : ""}>${month}</option>`).join("")}</select></label></div></fieldset>
@@ -620,6 +722,7 @@
     const cycle = currentCycle();
     const parcel = currentParcel();
     if (action === "close-overlay" || action === "close-sheet") {
+      if (closeGuard && closeGuard() === false) return;
       const refresh = settingsNeedRefresh;
       settingsNeedRefresh = false;
       closeOverlay();
@@ -725,7 +828,11 @@
     const access = form.querySelector('input[name="waterAccess"]:checked')?.value || "unsure";
     const from = form.querySelector('[name="fromMonth"]')?.value;
     const to = form.querySelector('[name="toMonth"]')?.value;
-    if (!selected.length) return showToast("บอกแหล่งน้ำอย่างน้อยหนึ่งอย่าง (กดแก้แหล่งน้ำ)");
+    if (!selected.length) {
+      const box = form.querySelector("details.proto-water-sources");
+      if (box) { box.open = true; box.classList.add("proto-needs-answer"); box.scrollIntoView({ block: "start", behavior: "smooth" }); }
+      return showToast("เลือกแหล่งน้ำอย่างน้อย 1 อย่าง ในกรอบสีแดงด้านบน");
+    }
     if (access === "yes" && (!from || !to)) return showToast("เลือกเดือนที่ใช้น้ำได้ (ข้อ 2)");
     const selectedOther = selected.includes("other");
     if (selectedOther && !other) return showToast("ระบุแหล่งน้ำอื่น ๆ");
@@ -793,11 +900,13 @@
     }
     event.preventDefault();
     if (action.dataset.protoAction === "water-save") return saveWaterForm();
+    if (action.dataset.protoAction === "account-save") return saveAccountForm();
     handleAction(action);
   });
 
   document.addEventListener("change", (event) => {
     const target = event.target;
+    if (target.matches('[data-proto-input="account-amphoe"]')) { onAccountAmphoeChange(target); return; }
     if (target.matches('[data-proto-input="market-parcel"]')) {
       const previousParcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
       const previousEstimate = currentCycle(previousParcel).estimate;
@@ -839,7 +948,10 @@
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !overlay.hidden) closeOverlay();
+    if (event.key === "Escape" && !overlay.hidden) {
+      if (closeGuard && closeGuard() === false) return;
+      closeOverlay();
+    }
   });
 
   document.addEventListener("focusin", (event) => {

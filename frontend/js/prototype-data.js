@@ -52,7 +52,7 @@
       },
     ],
     varieties: {
-      kdml105: { name: "ขาวดอกมะลิ 105", crop: "rice", type: "photoperiod", source: "กรมการข้าว (Rice Knowledge Bank)", sourceUrl: "https://rkb.ricethailand.go.th/" },
+      kdml105: { name: "ขาวดอกมะลิ 105", crop: "rice", type: "photoperiod", source: "กรมการข้าว (คลังความรู้เรื่องข้าว)", sourceUrl: "https://rkb.ricethailand.go.th/" },
       rd_maejo2: { name: "กข-แม่โจ้ 2", crop: "rice", type: "fi" + "xed", flowerDays: 90, harvestDays: 120, source: "ค่าตั้งต้น" },
       spt1: { name: "สันป่าตอง 1", crop: "rice", type: "fi" + "xed", flowerDays: 95, harvestDays: 125, source: "ค่าตั้งต้น" },
       phs2: { name: "พิษณุโลก 2", crop: "rice", type: "fi" + "xed", flowerDays: 95, harvestDays: 125, source: "ค่าตั้งต้น" },

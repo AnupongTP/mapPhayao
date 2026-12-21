@@ -536,7 +536,7 @@
         channel: "line",
       },
       survey: { answers: {}, submittedAt: null },
-      profile: { name: "ลุงสม ใจดี", phone: "08x-xxx-1234", lineName: "ลุงสม" },
+      profile: { firstName: "ลุงสม", lastName: "ใจดี", phone: "08x-xxx-1234", lineName: "ลุงสม", address: { line: "", amphoe: "", tambon: "" } },
     };
   }
 
@@ -553,6 +553,7 @@
         water: { ...base.water, ...(saved.water || {}) },
         cycle: { ...base.cycle, ...(saved.cycle || {}) },
       };
+      if (saved.analysis && typeof saved.analysis === "object" && saved.analysis.soil) merged.parcels[id].analysis = saved.analysis;
       if (!Array.isArray(merged.parcels[id].cycle.history)) merged.parcels[id].cycle.history = [];
       if (!Array.isArray(merged.parcels[id].cycle.activities)) merged.parcels[id].cycle.activities = [];
       if (!merged.parcels[id].cycle.alerts || typeof merged.parcels[id].cycle.alerts !== "object") merged.parcels[id].cycle.alerts = {};
@@ -565,11 +566,35 @@
       alerts: { ...defaults.settings.alerts, ...(stored.settings?.alerts || {}) },
     };
     merged.survey = { ...defaults.survey, ...(stored.survey || {}), answers: { ...defaults.survey.answers, ...(stored.survey?.answers || {}) } };
-    merged.profile = { ...defaults.profile, ...(stored.profile || {}) };
+    merged.profile = normalizeProfile(stored.profile, defaults.profile);
     const validIds = new Set([...Object.keys(defaults.parcels), ...merged.userParcels.map((parcel) => parcel.id)]);
     if (!validIds.has(merged.selectedParcelId)) merged.selectedParcelId = Object.keys(defaults.parcels)[0];
     if (!["map", "plan", "price", "ask"].includes(merged.tab)) merged.tab = "map";
     return merged;
+  }
+
+  // Account details: first/last name kept apart; an older single "name" is split once.
+  function normalizeProfile(stored, defaults) {
+    const source = stored && typeof stored === "object" ? stored : {};
+    let firstName = typeof source.firstName === "string" ? source.firstName : null;
+    let lastName = typeof source.lastName === "string" ? source.lastName : null;
+    if (firstName === null && typeof source.name === "string" && source.name.trim()) {
+      const [first = "", ...rest] = source.name.trim().split(/\s+/);
+      firstName = first;
+      lastName = rest.join(" ");
+    }
+    const address = source.address && typeof source.address === "object" ? source.address : {};
+    return {
+      firstName: firstName ?? defaults.firstName,
+      lastName: lastName ?? defaults.lastName,
+      phone: typeof source.phone === "string" ? source.phone : defaults.phone,
+      lineName: defaults.lineName,
+      address: { line: String(address.line || ""), amphoe: String(address.amphoe || ""), tambon: String(address.tambon || "") },
+    };
+  }
+
+  function fullName(profile) {
+    return [profile?.firstName, profile?.lastName].map((part) => String(part || "").trim()).filter(Boolean).join(" ");
   }
 
   function loadState(storage, data, today) {
@@ -603,6 +628,6 @@
   return Object.freeze({
     STORAGE_KEY, RULE_VERSION, isPrototypeHost, defaultPlanStarts, seasonLabel, computeStages, currentStage, monthSegments,
     riskOverlap, waterCoverage, comparePlan, rainEndDate, completeYears, riskYearsFromHistory, normalRain, forecastAlert, monthlyNormals, computeProfit, priceDelta, estimateDefaults, rotationFits, transition, evaluateAlerts,
-    createDefaultState, loadState, saveState, resetState, dateIso, thaiShortDate, addDays, asDate,
+    createDefaultState, normalizeProfile, fullName, loadState, saveState, resetState, dateIso, thaiShortDate, addDays, asDate,
   });
 });

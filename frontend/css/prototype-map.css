@@ -119,9 +119,61 @@
 .proto-parcel-action.danger-quiet { border-color: #e4b8b8; color: #b91c1c; }
 .proto-analysis { display: grid; gap: 12px; }
 .proto-analysis-loading { margin: 12px 0; color: #0f766e; font-size: 16px; }
-.proto-result-card { padding: 12px; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; }
-.proto-result-card h3 { margin: 0 0 8px; color: #183b32; font-size: 16px; }
-.proto-result-card dl { display: grid; gap: 6px; margin: 0; }
-.proto-result-card dl > div { display: grid; grid-template-columns: 42% 1fr; gap: 8px; }
-.proto-result-card dt { color: #64748b; font-size: 14px; }
-.proto-result-card dd { margin: 0; color: #0f172a; font-size: 15px; overflow-wrap: anywhere; }
+.proto-new-parcel-form { display: grid; gap: 12px; }
+.proto-form-section { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; }
+.proto-form-section > legend { padding: 0 4px; color: #183b32; font-size: 16px; font-weight: 700; }
+.proto-form-section-title { margin: 0; color: #183b32; font-size: 16px; }
+.proto-owner-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.proto-owner-row[hidden], .proto-owner-hint[hidden], .proto-water-other[hidden] { display: none; }
+.proto-field input[readonly] { background: #f1f5f9; color: #475569; }
+.proto-field input:disabled { background: #f1f5f9; color: #94a3b8; }
+.proto-not-planted { font-weight: 700; }
+.proto-photo-picker { display: grid; gap: 8px; }
+.proto-photo-picker h4 { margin: 0; color: #374151; font-size: 14px; }
+.proto-photo-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.proto-photo-actions .proto-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; cursor: pointer; }
+.proto-photo-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.proto-photo-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.proto-photo-strip:empty { display: none; }
+.proto-photo-item { position: relative; width: 72px; height: 72px; }
+.proto-photo-item img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
+.proto-photo-remove { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: #0f172a; color: #ffffff; cursor: pointer; }
+.proto-photo-remove .ui-icon { width: 14px; height: 14px; }
+.proto-photo-count { margin: 0; color: #475569; font-size: 14px; }
+.proto-form-error { margin: 0; color: #b91c1c; font-size: 15px; font-weight: 700; }
+.proto-form-error:empty { display: none; }
+.proto-save-summary { display: grid; gap: 10px; }
+.proto-save-summary dl { display: grid; gap: 2px; margin: 0; }
+.proto-save-summary dt { color: #64748b; font-size: 14px; }
+.proto-save-summary dd { margin: 0; font-size: 16px; font-weight: 700; }
+.proto-save-item { padding: 10px 12px; border-radius: 10px; background: #f8fafc; }
+.proto-save-item.is-success { background: #f0fdfa; color: #0f766e; }
+.proto-save-item p { margin: 2px 0 0; color: #334155; font-size: 14px; }
+/* Parcel detail and analysis cards: real-app .parcel-result-card look (map.css:271) */
+.proto-map-parcel-sheet { display: grid; gap: 12px; }
+.proto-result-card { display: grid; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+.proto-result-card h3 { margin: 0; color: #111827; font-size: 16px; font-weight: 700; line-height: 1.5; }
+.proto-result-card dl { display: grid; gap: 10px; margin: 0; }
+.proto-result-card dl > div { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.proto-result-card dt { color: #64748b; font-size: 14px; line-height: 1.5; }
+.proto-result-card dd { margin: 0; color: #111827; font-size: 15px; line-height: 1.5; overflow-wrap: break-word; }
+.proto-result-note { margin: 0; color: #64748b; font-size: 13px; line-height: 1.5; }
+.proto-card-button { width: 100%; min-height: 44px; }
+.proto-result-card .proto-primary-cta { width: 100%; }
+.proto-suit-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; margin-right: 4px; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 700; line-height: 1.5; }
+.proto-suit-s1 { background: #15803d; color: #ffffff; }
+.proto-suit-s2 { background: #ca8a04; color: #111827; }
+.proto-suit-s3 { background: #ea580c; color: #ffffff; }
+.proto-suit-n { background: #dc2626; color: #ffffff; }
+.proto-map-soil-correct > summary.proto-card-button { box-sizing: border-box; display: flex; justify-content: center; gap: 8px; color: #374151; }
+.proto-map-soil-correct[open] > summary.proto-card-button { color: #374151; }
+.proto-more-card > summary { display: grid; gap: 2px; min-height: 44px; cursor: pointer; list-style: none; }
+.proto-more-card > summary::-webkit-details-marker { display: none; }
+.proto-more-card > summary h3::after { content: " ▾"; color: #64748b; }
+.proto-more-card[open] > summary h3::after { content: " ▴"; }
+.proto-more-hint { color: #64748b; font-size: 14px; line-height: 1.5; }
+.proto-more-body { display: grid; gap: 12px; }
+.proto-more-card .proto-map-fact-field { margin: 0; padding: 0; border: 0; }
+.proto-more-card .proto-map-fact-field legend { padding: 0; color: #374151; font-size: 14px; font-weight: 700; }
+.proto-more-history { display: grid; gap: 6px; }
+.proto-result-card .proto-more-history { margin: 0; padding: 0; list-style: none; }

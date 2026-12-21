@@ -26,9 +26,9 @@
   const SOURCES = Object.freeze({
     forecast: { label: "Open-Meteo", url: "https://open-meteo.com/", license: "CC BY 4.0" },
     history: { label: "NASA POWER", url: "https://power.larc.nasa.gov/", license: "NASA open data" },
-    prices: { label: "สศก. (NABC)", url: "https://catalog.oae.go.th/", license: "CC BY-NC" },
-    markets: { label: "สศก. (NABC) ราคารายจุดรับซื้อ", url: "https://catalog.oae.go.th/", license: "CC BY-NC" },
-    snapshot: { label: "สศก. (NABC)", url: "https://catalog.oae.go.th/", license: "CC BY-NC" },
+    prices: { label: "สศก.", url: "https://catalog.oae.go.th/", license: "CC BY-NC" },
+    markets: { label: "สศก. ราคารายจุดรับซื้อ", url: "https://catalog.oae.go.th/", license: "CC BY-NC" },
+    snapshot: { label: "สศก.", url: "https://catalog.oae.go.th/", license: "CC BY-NC" },
   });
   const NABC = "https://agriapi.nabc.go.th/api";
 
