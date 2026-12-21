@@ -1,7 +1,7 @@
 (function (window) {
   "use strict";
-  const prod = { liffId: "", endpointUrl: "https://mapphayaoliff.netlify.app/admin.html" };
-  const dev = { liffId: "", endpointUrl: "https://dev--mapphayaoliff.netlify.app/admin.html" };
+  const prod = { liffId: "2010690813-4lFa6Jy8", endpointUrl: "https://mapphayaoliff.netlify.app/admin.html" };
+  const dev = { liffId: "2010690813-VuGwPjXK", endpointUrl: "https://dev--mapphayaoliff.netlify.app/admin.html" };
   const byHost = {
     "mapphayaoliff.netlify.app": prod,
     "dev--mapphayaoliff.netlify.app": dev,
