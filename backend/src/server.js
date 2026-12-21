@@ -16,6 +16,7 @@ const areaAnalysisRoutes = require("./routes/areaAnalysisRoutes");
 const lineRoutes = require("./routes/lineRoutes");
 const hazardLayerRoutes = require("./routes/hazardLayerRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
+const { createAdminRoutes } = require("./routes/adminRoutes");
 
 const port = process.env.PORT || 3000;
 function createApp(dependencies = {}) {
@@ -83,6 +84,15 @@ const activeDashboardRoutes = dashboardRoutes.createDashboardRoutes({
 });
 app.locals.dashboardService = activeDashboardRoutes.dashboardService;
 app.use("/api/public/dashboard", activeDashboardRoutes);
+
+if (process.env.ADMIN_ENABLED === "true") {
+  app.use("/api/admin", createAdminRoutes({
+    lineTokenService: dependencies.lineTokenService,
+    googleIntegration: dependencies.googleIntegration || activeParcelRoutes.googleIntegration,
+    database: dependencies.adminDatabase,
+    logger: dependencies.logger,
+  }));
+}
 
 if (typeof dependencies.registerRoutes === "function") {
   dependencies.registerRoutes(app);

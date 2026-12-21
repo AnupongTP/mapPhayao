@@ -6,6 +6,8 @@ const parcelImageService = require("../services/parcelImageService");
 const parcelPhotoEditService = require("../services/parcelPhotoEditService");
 const parcelMirrorService = require("../services/parcelMirrorService");
 const createRequests = require("../services/parcelCreateRequestService");
+const { diffParcelFields, recordActivity, recordActivityBestEffort } = require("../services/activityLogService");
+const db = require("../config/database");
 const createHttpError = require("../utils/httpError");
 const { performance } = require("node:perf_hooks");
 const { logGoogleFailure, tagGoogleError } = require("../utils/googleError");
@@ -183,7 +185,20 @@ async function updateParcel(req, res, next) {
     const appUser = await resolveAppUser(req);
     const parcel = await parcelService.withParcelMutationLock(req.params.parcelId, async (client) => {
       await parcelPhotoEditService.assertNoSavedEdit(req.params.parcelId, client);
-      const updated = await parcelService.updateOwnedParcel(req.params.parcelId, req.body || {}, appUser.id);
+      await client.query("BEGIN");
+      let updated;
+      try {
+        const before = await parcelService.getOwnedParcelById(req.params.parcelId, appUser.id, client);
+        updated = await parcelService.updateOwnedParcel(req.params.parcelId, req.body || {}, appUser.id, client);
+        const changes = diffParcelFields(before, updated);
+        if (changes) await recordActivity(client, { actorUserId: appUser.id, actorKind: "farmer",
+          action: "parcel.update", parcel: { id: updated.id, parcelCode: updated.parcelCode,
+            parcelName: updated.parcelName, ownerUserId: appUser.id }, changes });
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
       await syncParcelMirror(req, updated.id, "update", appUser, client);
       return updated;
     });
@@ -252,6 +267,14 @@ async function uploadImage(req, res, next) {
             req.uploadDiagnostic.timings[name] = Math.round(ms * 10) / 10;
           }
         })));
+    try {
+      const parcel = await parcelService.getOwnedParcelById(req.params.parcelId, appUser.id);
+      await recordActivityBestEffort(db, { actorUserId: appUser.id, actorKind: "farmer",
+        action: "parcel.photos_add", parcel: { id: parcel.id, parcelCode: parcel.parcelCode,
+          parcelName: parcel.parcelName, ownerUserId: appUser.id }, photoCount: 1 });
+    } catch {
+      console.warn("activity-log-write-failed", { action: "parcel.photos_add", parcelId: req.params.parcelId });
+    }
     req.uploadDiagnostic.stage = "UPLOAD_COMPLETE";
     req.uploadDiagnostic.logTiming?.();
     req.uploadDiagnostic.logCompleted?.();

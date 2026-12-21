@@ -13,6 +13,8 @@ const PARCEL_HEADERS = Object.freeze([
 ]);
 // Existing readers/photo operations retain A:P; business mirror writes extend to A:U.
 const PARCEL_MIRROR_HEADERS = Object.freeze([...PARCEL_HEADERS, "water_sources", "water_source_other", "recorder_role", "landowner_first_name", "landowner_last_name"]);
+const DELETED_PARCEL_HEADERS = Object.freeze([...PARCEL_MIRROR_HEADERS, "deleted_at"]);
+const DELETED_PHOTO_HEADERS = Object.freeze(["parcel_code", "Image", "LinkImage", "deleted_at"]);
 
 function imageConflict() {
   const error = createHttpError(409, "ข้อมูลรูปภาพแปลงขัดแย้งกัน");
@@ -273,6 +275,52 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
     }
   }
 
+  async function assertArchiveHeaders(tab, range, expected) {
+    let response;
+    try {
+      response = await atGoogleStage("sheets-header-check", () =>
+        sheets.spreadsheets.values.get({ spreadsheetId, range }));
+    } catch (error) {
+      const status = Number(error?.response?.status ?? error?.statusCode);
+      if (status === 400 || status === 404) {
+        const mismatch = new Error(`Google ${tab} sheet is missing or has an invalid header`);
+        mismatch.code = "SHEET_HEADER_MISMATCH";
+        throw tagGoogleError(mismatch, "sheets-header-check");
+      }
+      throw error;
+    }
+    const headers = response.data.values?.[0] || [];
+    if (headers.length !== expected.length || headers.some((header, index) => header !== expected[index])) {
+      const error = new Error(`Google ${tab} sheet headers do not match the expected contract`);
+      error.code = "SHEET_HEADER_MISMATCH";
+      throw tagGoogleError(error, "sheets-header-check");
+    }
+  }
+
+  async function archiveRows(range, stage) {
+    const response = await atGoogleStage(stage, () => sheets.spreadsheets.values.get({ spreadsheetId, range }));
+    return response.data.values || [];
+  }
+
+  async function deleteSheetRow(tab, rowNumber, stage) {
+    const metadata = await atGoogleStage(stage, () => sheets.spreadsheets.get({
+      spreadsheetId, fields: "sheets(properties(sheetId,title))",
+    }));
+    const sheet = metadata.data.sheets.find((item) => item.properties.title === tab);
+    if (!sheet) {
+      const error = new Error(`Google ${tab} sheet is missing`);
+      error.code = "SHEET_HEADER_MISMATCH";
+      throw tagGoogleError(error, "sheets-header-check");
+    }
+    await atGoogleStage(stage, () => sheets.spreadsheets.batchUpdate({
+      spreadsheetId,
+      requestBody: { requests: [{ deleteDimension: { range: {
+        sheetId: sheet.properties.sheetId, dimension: "ROWS",
+        startIndex: rowNumber - 1, endIndex: rowNumber,
+      } } }] },
+    }));
+  }
+
   async function findRow(tab, key) {
     let response;
     try {
@@ -378,6 +426,49 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
         return parseParcelImages(row.cells).length;
       }));
     },
+    getParcelImageCounts(parcels) {
+      return atGoogleStage("sheets-read", () => serializeWrite(async () => {
+        if (!Array.isArray(parcels)) throw new Error("Invalid parcel image count request");
+        const ranges = ["parcels!A1:P1", "parcels!A2:A", "parcels!C2:C", "parcels!L2:M"];
+        let response;
+        try {
+          response = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges });
+        } catch (error) {
+          error.isSheetReadFailure = true;
+          throw error;
+        }
+        const valueRanges = response.data.valueRanges;
+        if (!Array.isArray(valueRanges) || valueRanges.length !== ranges.length) {
+          throw new Error("Google Sheets returned an invalid parcel image count response");
+        }
+        const [headerRange, ownerRange, codeRange, imageRange] = valueRanges;
+        const headers = headerRange.values?.[0] || [];
+        if (headers.length !== PARCEL_HEADERS.length ||
+          headers.some((header, index) => header !== PARCEL_HEADERS[index])) {
+          const error = new Error("Google parcels sheet headers do not match the expected A-P contract");
+          error.code = "SHEET_HEADER_MISMATCH";
+          throw tagGoogleError(error, "sheets-header-check");
+        }
+        const requestedOwners = new Map(parcels.map(({ parcelCode, ownerUserId }) => [parcelCode, ownerUserId]));
+        const owners = ownerRange.values || [];
+        const codes = codeRange.values || [];
+        const imageRows = imageRange.values || [];
+        const counts = new Map();
+        for (let index = 0; index < codes.length; index += 1) {
+          const code = codes[index]?.[0];
+          if (!requestedOwners.has(code) || counts.has(code)) continue;
+          if (owners[index]?.[0] !== requestedOwners.get(code)) throw createHttpError(404, "Parcel not found");
+          const row = new Array(13).fill("");
+          row[11] = imageRows[index]?.[0] ?? "";
+          row[12] = imageRows[index]?.[1] ?? "";
+          counts.set(code, parseParcelImages(row).length);
+        }
+        for (const { parcelCode } of parcels) {
+          if (!counts.has(parcelCode)) counts.set(parcelCode, 0);
+        }
+        return counts;
+      }));
+    },
     appendParcelImage(parcelCode, ownerUserId, fileName, fileId, parcelRecord) {
       return atGoogleStage("sheets-append-image", () => serializeWrite(async () => {
         await assertParcelHeaders();
@@ -445,8 +536,140 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
         });
       }));
     },
+    archiveParcelRow(parcelCode, deletedAtIso) {
+      return atGoogleStage("sheets-archive-parcel", () => serializeWrite(async () => {
+        await assertParcelHeaders(true);
+        await assertArchiveHeaders("deleted_parcels", "deleted_parcels!A1:V1", DELETED_PARCEL_HEADERS);
+        const sourceRows = await archiveRows("parcels!A2:U", "sheets-read");
+        const archivedRows = await archiveRows("deleted_parcels!A2:V", "sheets-read");
+        const sourceIndex = sourceRows.findIndex((row) => row[2] === parcelCode);
+        const archiveIndex = archivedRows.findIndex((row) => row[2] === parcelCode);
+        if (sourceIndex < 0) return;
+        if (archiveIndex < 0) {
+          const source = Array.from({ length: PARCEL_MIRROR_HEADERS.length }, (_, index) => sourceRows[sourceIndex][index] ?? "");
+          await sheets.spreadsheets.values.append({ spreadsheetId, range: "deleted_parcels!A:V",
+            valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
+            requestBody: { values: [[...source, iso(deletedAtIso)]] } });
+        }
+        await deleteSheetRow("parcels", sourceIndex + 2, "sheets-archive-parcel");
+      }));
+    },
+    purgeArchivedParcelRow(parcelCode) {
+      return atGoogleStage("sheets-purge-archived-parcel", () => serializeWrite(async () => {
+        await assertArchiveHeaders("deleted_parcels", "deleted_parcels!A1:V1", DELETED_PARCEL_HEADERS);
+        const rows = await archiveRows("deleted_parcels!A2:V", "sheets-read");
+        const index = rows.findIndex((row) => row[2] === parcelCode);
+        if (index >= 0) await deleteSheetRow("deleted_parcels", index + 2, "sheets-purge-archived-parcel");
+      }));
+    },
+    restoreArchivedParcelRow(parcelCode) {
+      return atGoogleStage("sheets-restore-archived-parcel", () => serializeWrite(async () => {
+        await assertParcelHeaders(true);
+        await assertArchiveHeaders("deleted_parcels", "deleted_parcels!A1:V1", DELETED_PARCEL_HEADERS);
+        const sourceRows = await archiveRows("parcels!A2:U", "sheets-read");
+        const archivedRows = await archiveRows("deleted_parcels!A2:V", "sheets-read");
+        const sourceIndexes = sourceRows.map((row, index) => row[2] === parcelCode ? index : -1).filter((index) => index >= 0);
+        const archivedIndexes = archivedRows.map((row, index) => row[2] === parcelCode ? index : -1).filter((index) => index >= 0);
+        if (sourceIndexes.length > 1 || archivedIndexes.length > 1) throw new Error("Duplicate parcel rows in archive");
+        if (!archivedIndexes.length) return { restored: sourceIndexes.length === 1 };
+        if (!sourceIndexes.length) {
+          const archived = archivedRows[archivedIndexes[0]];
+          const source = Array.from({ length: PARCEL_MIRROR_HEADERS.length }, (_, index) => archived[index] ?? "");
+          await sheets.spreadsheets.values.append({ spreadsheetId, range: "parcels!A:U",
+            valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody: { values: [source] } });
+        }
+        await deleteSheetRow("deleted_parcels", archivedIndexes[0] + 2, "sheets-restore-archived-parcel");
+        return { restored: true };
+      }));
+    },
+    appendDeletedPhotos(parcelCode, images, deletedAtIso) {
+      return atGoogleStage("sheets-append-deleted-photos", () => serializeWrite(async () => {
+        await assertArchiveHeaders("deleted_photos", "deleted_photos!A1:D1", DELETED_PHOTO_HEADERS);
+        if (!Array.isArray(images) || images.length > 5) throw new Error("Invalid deleted photo rows");
+        const existing = await archiveRows("deleted_photos!A2:D", "sheets-read");
+        const links = new Set(existing.filter((row) => row[0] === parcelCode).map((row) => row[2]));
+        const timestamp = iso(deletedAtIso);
+        const rows = [];
+        for (const image of images) {
+          if (typeof image?.fileName !== "string" || !/^[A-Za-z0-9_-]+\.webp$/.test(image.fileName)) {
+            throw new Error("Invalid deleted photo filename");
+          }
+          const link = imageLink(image.fileId);
+          if (links.has(link)) continue;
+          links.add(link);
+          rows.push([parcelCode, image.fileName, link, timestamp]);
+        }
+        if (rows.length) await sheets.spreadsheets.values.append({ spreadsheetId,
+          range: "deleted_photos!A:D", valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
+          requestBody: { values: rows } });
+      }));
+    },
+    purgeDeletedPhotoRows(parcelCode, fileIds) {
+      return atGoogleStage("sheets-purge-deleted-photos", () => serializeWrite(async () => {
+        await assertArchiveHeaders("deleted_photos", "deleted_photos!A1:D1", DELETED_PHOTO_HEADERS);
+        if (!Array.isArray(fileIds) || fileIds.length > 100) throw new Error("Invalid deleted photo references");
+        const links = new Set(fileIds.map((fileId) => imageLink(fileId)));
+        if (!links.size) return;
+        const rows = await archiveRows("deleted_photos!A2:D", "sheets-read");
+        const numbers = rows.map((row, index) => row[0] === parcelCode && links.has(row[2]) ? index + 2 : null)
+          .filter((number) => number !== null).sort((left, right) => right - left);
+        for (const number of numbers) await deleteSheetRow("deleted_photos", number, "sheets-purge-deleted-photos");
+      }));
+    },
+    listDeletedPhotos() {
+      return atGoogleStage("sheets-list-deleted-photos", () => serializeWrite(async () => {
+        await assertArchiveHeaders("deleted_photos", "deleted_photos!A1:D1", DELETED_PHOTO_HEADERS);
+        const rows = await archiveRows("deleted_photos!A2:D", "sheets-read");
+        return rows.map((row) => {
+          const parcelCode = String(row[0] || "");
+          const fileName = String(row[1] || "");
+          const linkImage = String(row[2] || "");
+          if (!/^[A-Za-z0-9_-]{1,30}$/.test(parcelCode) || !/^[A-Za-z0-9_-]+\.webp$/.test(fileName)) {
+            throw new Error("Invalid deleted photo row");
+          }
+          const fileId = imageFileId(linkImage);
+          return { parcelCode, fileName, linkImage, fileId, deletedAt: row[3] || "" };
+        });
+      }));
+    },
+    restoreDeletedPhoto(parcelCode, ownerUserId, linkImage) {
+      return atGoogleStage("sheets-restore-deleted-photo", () => serializeWrite(async () => {
+        await assertParcelHeaders();
+        await assertArchiveHeaders("deleted_photos", "deleted_photos!A1:D1", DELETED_PHOTO_HEADERS);
+        if (!/^[A-Za-z0-9_-]{1,30}$/.test(parcelCode || "") ||
+          !/^[0-9a-f-]{36}$/i.test(ownerUserId || "")) throw new Error("Invalid deleted photo owner");
+        const archivedRows = await archiveRows("deleted_photos!A2:D", "sheets-read");
+        const matches = archivedRows.map((row, index) => row[0] === parcelCode && row[2] === linkImage ? index : -1)
+          .filter((index) => index >= 0);
+        if (matches.length > 1) throw new Error("Duplicate deleted photo rows");
+        const row = await findRow(SPREADSHEET_TABS.parcels, parcelCode);
+        if (!row) throw createHttpError(404, "ไม่พบแปลง");
+        if (row.cells[0] !== ownerUserId) throw createHttpError(404, "ไม่พบแปลง");
+        const images = parseParcelImages(row.cells);
+        if (!matches.length) {
+          if (images.some((image) => image.linkImage === linkImage)) return { restored: true, alreadyRestored: true };
+          throw createHttpError(404, "ไม่พบรูปที่ถูกลบ");
+        }
+        const archived = archivedRows[matches[0]];
+        const fileName = archived[1];
+        const fileId = imageFileId(linkImage);
+        if (!/^[A-Za-z0-9_-]+\.webp$/.test(fileName || "")) throw new Error("Invalid deleted photo filename");
+        const alreadyPresent = images.some((image) => image.fileName === fileName || image.fileId === fileId);
+        if (!alreadyPresent) {
+          if (images.length >= 5) throw createHttpError(409, "แปลงนี้มีรูปครบ 5 รูปแล้ว");
+          images.push({ id: fileName, fileName, fileId, linkImage: imageLink(fileId) });
+          await sheets.spreadsheets.values.update({ spreadsheetId,
+            range: `parcels!L${row.number}:M${row.number}`, valueInputOption: "RAW",
+            requestBody: { values: [[JSON.stringify(images.map((image) => image.fileName)),
+              JSON.stringify(images.map((image) => image.linkImage))]] } });
+        }
+        await deleteSheetRow("deleted_photos", matches[0] + 2, "sheets-restore-deleted-photo");
+        return { restored: true, alreadyRestored: alreadyPresent };
+      }));
+    },
   };
 }
 
 module.exports = { createGoogleParcelIntegration, userCells, parcelCells, formatCoordinate,
-  parcelMirrorCells, USER_HEADERS, parseParcelImages, imageLink, PARCEL_HEADERS, PARCEL_MIRROR_HEADERS };
+  parcelMirrorCells, USER_HEADERS, parseParcelImages, imageLink, PARCEL_HEADERS, PARCEL_MIRROR_HEADERS,
+  DELETED_PARCEL_HEADERS, DELETED_PHOTO_HEADERS, imageFileId };

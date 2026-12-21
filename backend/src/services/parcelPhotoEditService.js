@@ -1,5 +1,7 @@
 const db = require("../config/database");
 const parcelService = require("./parcelService");
+const { CLEANUP_HOLD_DAYS } = parcelService;
+const activityLogService = require("./activityLogService");
 const parcelMirrorService = require("./parcelMirrorService");
 const { normalizeImage, validateClientPhotoId, ambiguousDriveWrite } = require("./parcelImageService");
 const createHttpError = require("../utils/httpError");
@@ -198,19 +200,40 @@ function finalImages(operation) {
   return [...kept, ...added];
 }
 
-async function enqueueDetached(operation, database = db) {
-  const detached = operation.expected_images.filter((image) =>
+async function enqueueDetached(operation, google, database = db) {
+  const detachedImages = operation.expected_images.filter((image) =>
     operation.removed_image_ids.includes(image.fileName)).map((image) => image.fileId);
-  if (detached.length) await database.query(`
+  if (detachedImages.length) {
+    await google.appendDeletedPhotos(operation.parcel_code,
+      operation.expected_images.filter((image) => operation.removed_image_ids.includes(image.fileName)),
+      new Date().toISOString());
+    await database.query(`
     INSERT INTO app.cleanup_jobs (job_type, parcel_id, parcel_code, remaining_file_ids,
-      sheet_deleted, source_operation_id)
-    VALUES ('photo_deletion', $1, $2, $3::text[], true, $4)
+      hold_until, archive_purged, archived_file_ids, sheet_deleted, source_operation_id)
+    VALUES ('photo_deletion', $1, $2, $3::text[], now() + ($4::int * interval '1 day'),
+      false, $5::text[], true, $6)
     ON CONFLICT DO NOTHING;
-  `, [operation.parcel_id, operation.parcel_code, detached, operation.id]);
+    `, [operation.parcel_id, operation.parcel_code, detachedImages, CLEANUP_HOLD_DAYS,
+      detachedImages, operation.id]);
+  }
   await database.query(`
     UPDATE app.parcel_photo_operations SET status = 'sheet_committed', lease_until = NULL
     WHERE id = $1 AND status = 'finalizing';
   `, [operation.id]);
+  if (detachedImages.length) {
+    await activityLogService.recordActivityBestEffort(database, {
+      actorUserId: operation.owner_user_id, actorKind: "farmer", action: "parcel.photos_remove",
+      parcel: { id: operation.parcel_id, parcelCode: operation.parcel_code },
+      photoCount: detachedImages.length,
+    });
+  }
+  if (operation.new_photo_ids.length) {
+    await activityLogService.recordActivityBestEffort(database, {
+      actorUserId: operation.owner_user_id, actorKind: "farmer", action: "parcel.photos_add",
+      parcel: { id: operation.parcel_id, parcelCode: operation.parcel_code },
+      photoCount: operation.new_photo_ids.length,
+    });
+  }
 }
 
 async function finalizeSavedEdit(parcelId, ownerId, operationId, google, database = db) {
@@ -242,7 +265,7 @@ async function finalizeSavedEdit(parcelId, ownerId, operationId, google, databas
         } catch { /* Keep the write outcome unknown. */ }
         throw error;
       }
-      await enqueueDetached(operation, database);
+      await enqueueDetached(operation, google, database);
       leasePhase = null;
     }
     const current = await getOwnedOperation(parcelId, ownerId, operationId, database);
@@ -332,7 +355,7 @@ async function sweepExpired(google, database = db) {
   const desired = Object.keys(operation.uploaded_images).length === operation.new_photo_ids.length
     ? finalImages(operation) : null;
   if (operation.status === "finalizing" && desired && sameImages(current, desired)) {
-    await enqueueDetached(operation, database);
+    await enqueueDetached(operation, google, database);
     await finalizeSavedEdit(operation.parcel_id, operation.owner_user_id, operation.id, google, database);
     return true;
   }

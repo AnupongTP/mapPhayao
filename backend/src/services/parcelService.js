@@ -3,10 +3,12 @@ const db = require("../config/database");
 const appUserService = require("./appUserService");
 const createHttpError = require("../utils/httpError");
 const createRequests = require("./parcelCreateRequestService");
+const { recordActivity, readParcelSnapshot } = require("./activityLogService");
 
 const MIN_PARCEL_AREA_SQM = 10;
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
+const CLEANUP_HOLD_DAYS = 30;
 const PARCEL_NOT_FOUND_MESSAGE = "Parcel not found";
 const AUTH_REQUIRED_MESSAGE = "LINE authentication required";
 const MAX_AUTO_PARCEL_NAME_NUMBER = 9223372036854775807n;
@@ -403,6 +405,10 @@ async function createParcel(payload, options = {}) {
       throw createHttpError(400, "ไม่สามารถบันทึกแปลงได้ กรุณาลองใหม่");
     }
 
+    const created = result.rows[0];
+    await recordActivity(client, { actorUserId: ownerUserId, actorKind: "farmer", action: "parcel.create",
+      parcel: { id: created.id, parcelCode: created.parcel_code,
+        parcelName: created.parcel_name, ownerUserId } });
     if (requestId) await createRequests.completeCreateRequest(ownerUserId, requestId, result.rows[0].id, client);
     await client.query("COMMIT");
     return mapParcelRow(result.rows[0]);
@@ -484,6 +490,10 @@ async function deleteOwnedParcel(id, appUserId, cleanup, databaseClient) {
   const client = databaseClient || await db.pool.connect();
   try {
     await client.query("BEGIN");
+    const snapshot = await readParcelSnapshot(client, parcelId);
+    if (!snapshot || snapshot.owner_user_id !== ownerUserId || snapshot.parcel_code !== cleanup.parcelCode) {
+      throw createHttpError(404, PARCEL_NOT_FOUND_MESSAGE);
+    }
     const result = await client.query(`
       DELETE FROM app.parcels
       WHERE id = $1 AND owner_user_id = $2 AND parcel_code = $3
@@ -491,10 +501,13 @@ async function deleteOwnedParcel(id, appUserId, cleanup, databaseClient) {
     `, [parcelId, ownerUserId, cleanup.parcelCode]);
     if (result.rows.length === 0) throw createHttpError(404, PARCEL_NOT_FOUND_MESSAGE);
     const queued = await client.query(`
-      INSERT INTO app.cleanup_jobs (parcel_id, parcel_code, remaining_file_ids)
-      VALUES ($1, $2, $3::text[])
+      INSERT INTO app.cleanup_jobs (parcel_id, parcel_code, remaining_file_ids, hold_until, archive_purged)
+      VALUES ($1, $2, $3::text[], now() + ($4::int * interval '1 day'), false)
       RETURNING id;
-    `, [parcelId, cleanup.parcelCode, cleanup.fileIds]);
+    `, [parcelId, cleanup.parcelCode, cleanup.fileIds, CLEANUP_HOLD_DAYS]);
+    await recordActivity(client, { actorUserId: ownerUserId, actorKind: "farmer", action: "parcel.delete",
+      parcel: { id: snapshot.id, parcelCode: snapshot.parcel_code,
+        parcelName: snapshot.parcel_name, ownerUserId: snapshot.owner_user_id }, snapshot });
     await client.query("COMMIT");
     return queued.rows[0].id;
   } catch (error) {
@@ -724,9 +737,18 @@ async function updateOwnedParcelQuery(id, payload, appUserId, database = db) {
   return parcel;
 }
 
-async function updateOwnedParcel(id, payload, appUserId) {
+async function updateOwnedParcel(id, payload, appUserId, databaseClient) {
   const parcelId = validateUuid(id);
   const ownerUserId = validateAppUserId(appUserId);
+  if (databaseClient) {
+    if (Object.prototype.hasOwnProperty.call(payload, "parcelName")) {
+      const owner = await databaseClient.query("SELECT id FROM app.users WHERE id = $1 FOR UPDATE", [ownerUserId]);
+      if (!owner.rows[0]) throw createHttpError(404, PARCEL_NOT_FOUND_MESSAGE);
+      await assertAutomaticStyleNameAvailable(databaseClient, ownerUserId,
+        normalizeText(payload.parcelName), parcelId);
+    }
+    return updateOwnedParcelQuery(parcelId, payload, ownerUserId, databaseClient);
+  }
   if (!Object.prototype.hasOwnProperty.call(payload, "parcelName")) {
     return updateOwnedParcelQuery(parcelId, payload, ownerUserId);
   }
@@ -799,6 +821,7 @@ async function listNearbyOutlines(userId, bbox) {
 }
 
 module.exports = {
+  CLEANUP_HOLD_DAYS,
   listNearbyOutlines,
   suggestParcelName,
   createParcel,
@@ -818,5 +841,8 @@ module.exports = {
     validateWaterSources,
     validateGeometry,
     validateUuid,
+    validateNote,
+    updateOwnedParcelQuery,
+    assertAutomaticStyleNameAvailable,
   },
 };

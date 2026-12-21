@@ -190,8 +190,21 @@ async function getOwnedImageFiles(parcelId, ownerUserId, google, database) {
   return { parcelCode: parcel.parcelCode, fileIds: images.map((image) => image.fileId) };
 }
 
+async function getExplicitOwnerImageFileId(parcelId, ownerUserId, imageIndex, google, database) {
+  if (!Number.isSafeInteger(imageIndex) || imageIndex < 0 || imageIndex >= 5) {
+    throw createHttpError(404, "ไม่พบรูปภาพแปลง");
+  }
+  const parcel = await parcelService.getOwnedParcelById(parcelId, ownerUserId, database);
+  if (!google?.enabled) throw createHttpError(503, "ยังไม่ได้ตั้งค่าบริการรูปภาพแปลง");
+  const images = await google.getParcelImages(parcel.parcelCode, ownerUserId);
+  const image = images[imageIndex];
+  if (!image?.fileId) throw createHttpError(404, "ไม่พบรูปภาพแปลง");
+  return image.fileId;
+}
+
 module.exports = {
   MAX_RAW_BYTES, MAX_LONG_EDGE, WEBP_QUALITY,
   normalizeImage, listOwnedImages, uploadOwnedImage, getOwnedImageFileId, getOwnedImageFiles,
+  getExplicitOwnerImageFileId,
   validateClientPhotoId, safeSheetRetry, ambiguousDriveWrite,
 };

@@ -1,5 +1,6 @@
 const { randomUUID } = require("node:crypto");
 const db = require("../config/database");
+const { purgeExpiredSnapshots } = require("./activityLogService");
 
 const MAX_ATTEMPTS = 10;
 const LEASE_SECONDS = 600;
@@ -11,6 +12,14 @@ const CLEANUP_STAGES = Object.freeze({
   WORKER_PRECHECK: "WORKER_PRECHECK",
   SHEET_DELETE_STARTED: "SHEET_DELETE_STARTED",
   SHEET_DELETE_COMPLETED: "SHEET_DELETE_COMPLETED",
+  SHEET_ARCHIVE_STARTED: "SHEET_ARCHIVE_STARTED",
+  SHEET_ARCHIVE_COMPLETED: "SHEET_ARCHIVE_COMPLETED",
+  SHEET_ARCHIVE_PURGE_STARTED: "SHEET_ARCHIVE_PURGE_STARTED",
+  SHEET_ARCHIVE_PURGE_COMPLETED: "SHEET_ARCHIVE_PURGE_COMPLETED",
+  SHEET_ARCHIVE_CHECKPOINT_STARTED: "SHEET_ARCHIVE_CHECKPOINT_STARTED",
+  SHEET_ARCHIVE_CHECKPOINT_COMPLETED: "SHEET_ARCHIVE_CHECKPOINT_COMPLETED",
+  HOLD_RESCHEDULE_STARTED: "HOLD_RESCHEDULE_STARTED",
+  HOLD_RESCHEDULE_COMPLETED: "HOLD_RESCHEDULE_COMPLETED",
   SHEET_CHECKPOINT_STARTED: "SHEET_CHECKPOINT_STARTED",
   SHEET_CHECKPOINT_COMPLETED: "SHEET_CHECKPOINT_COMPLETED",
   DRIVE_DELETE_STARTED: "DRIVE_DELETE_STARTED",
@@ -20,7 +29,8 @@ const CLEANUP_STAGES = Object.freeze({
   JOB_COMPLETE_CHECKPOINT_STARTED: "JOB_COMPLETE_CHECKPOINT_STARTED",
   JOB_COMPLETE_CHECKPOINT_COMPLETED: "JOB_COMPLETE_CHECKPOINT_COMPLETED",
 });
-const IN_FLIGHT_MARKERS = new Set(["SHEET_DELETE_IN_PROGRESS", "DRIVE_DELETE_IN_PROGRESS"]);
+const IN_FLIGHT_MARKERS = new Set(["SHEET_DELETE_IN_PROGRESS", "SHEET_ARCHIVE_IN_PROGRESS",
+  "DRIVE_DELETE_IN_PROGRESS"]);
 const SAFE_CLEANUP_CODES = new Set(["google-unavailable", "invalid-file-id", "attempt-limit",
   "lease-lost", "database", "stale-side-effect", "internal"]);
 const SAFE_CATEGORIES = new Set(["timeout", "network", "rejected", "invalid-config",
@@ -59,12 +69,24 @@ function retryDelaySeconds(attempts) {
   return RETRY_SECONDS[Math.min(Math.max(attempts - 1, 0), RETRY_SECONDS.length - 1)];
 }
 
+function timestampMs(value) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  return Date.parse(value);
+}
+
 function createParcelCleanupWorker({ database = db, google, workerId = randomUUID(),
   pollIntervalMs = 30000, maxJobsPerCycle = 2, leaseSeconds = LEASE_SECONDS,
-  logger = console, photoOperations } = {}) {
+  logger = console, photoOperations, now = () => Date.now() } = {}) {
   if (!google) throw new Error("Parcel cleanup Google integration is required");
   let timer;
   let busy = false;
+  let lastSnapshotPurgeAt = null;
+
+  function clockMs() {
+    const value = now();
+    return value instanceof Date ? value.getTime() : Number(value);
+  }
 
   async function checkpoint(sql, params) {
     let result;
@@ -87,15 +109,19 @@ function createParcelCleanupWorker({ database = db, google, workerId = randomUUI
         locked_at = now(), locked_by = $1
       FROM due WHERE job.id = due.id
       RETURNING job.id, job.parcel_id, job.parcel_code, job.remaining_file_ids,
-        job.sheet_deleted, job.attempts, job.last_error, job.job_type;
+        job.sheet_deleted, job.attempts, job.last_error, job.job_type,
+        job.hold_until, job.archive_purged, job.archived_file_ids, job.created_at;
     `, [workerId, leaseSeconds]);
     return result.rows[0] || null;
   }
 
   async function recordFailure(job, error, cleanupStage) {
-    const transient = [CLEANUP_STAGES.SHEET_DELETE_STARTED, CLEANUP_STAGES.DRIVE_DELETE_STARTED]
+    const transient = [CLEANUP_STAGES.SHEET_DELETE_STARTED, CLEANUP_STAGES.SHEET_ARCHIVE_STARTED,
+      CLEANUP_STAGES.SHEET_ARCHIVE_PURGE_STARTED, CLEANUP_STAGES.DRIVE_DELETE_STARTED]
       .includes(cleanupStage) && isTransientCleanupError(error);
-    const retry = transient && job.attempts < MAX_ATTEMPTS;
+    const retryableArchiveCheckpoint = [CLEANUP_STAGES.SHEET_ARCHIVE_CHECKPOINT_STARTED,
+      CLEANUP_STAGES.HOLD_RESCHEDULE_STARTED].includes(cleanupStage) && error?.cleanupCode === "database";
+    const retry = (transient || retryableArchiveCheckpoint) && job.attempts < MAX_ATTEMPTS;
     const label = safeErrorLabel(error, cleanupStage);
     await checkpoint(`
       UPDATE app.cleanup_jobs
@@ -135,29 +161,76 @@ function createParcelCleanupWorker({ database = db, google, workerId = randomUUI
         remainingFiles: job.remaining_file_ids.length, sheetDeleted: job.sheet_deleted });
     };
     try {
-      if (IN_FLIGHT_MARKERS.has(job.last_error)) {
+      if (IN_FLIGHT_MARKERS.has(job.last_error) && job.last_error !== "SHEET_ARCHIVE_IN_PROGRESS") {
         setStage(job.last_error === "SHEET_DELETE_IN_PROGRESS"
           ? CLEANUP_STAGES.SHEET_DELETE_STARTED : CLEANUP_STAGES.DRIVE_DELETE_STARTED);
         throw cleanupError("stale-side-effect");
       }
       if (job.attempts > MAX_ATTEMPTS) throw cleanupError("attempt-limit");
       if (job.job_type === "photo_deletion" && !job.sheet_deleted) throw cleanupError("internal");
-      if (!google.enabled || (!job.sheet_deleted && typeof google.deleteParcel !== "function") ||
+      const held = job.hold_until !== null && job.hold_until !== undefined;
+      const needsArchivePurge = held && !job.archive_purged;
+      const missingSheetMethod = !job.sheet_deleted && (held
+        ? typeof google.archiveParcelRow !== "function"
+        : typeof google.deleteParcel !== "function");
+      const missingArchivePurge = needsArchivePurge && (job.job_type === "photo_deletion"
+        ? typeof google.purgeDeletedPhotoRows !== "function"
+        : typeof google.purgeArchivedParcelRow !== "function");
+      if (!google.enabled || missingSheetMethod || missingArchivePurge ||
         (job.remaining_file_ids.length > 0 && typeof google.deleteImage !== "function")) {
         throw cleanupError("google-unavailable");
       }
       if (!job.sheet_deleted) {
-        setStage(CLEANUP_STAGES.SHEET_DELETE_STARTED);
-        await markExternalDelete(job, "SHEET_DELETE_IN_PROGRESS");
-        await google.deleteParcel(job.parcel_code);
-        setStage(CLEANUP_STAGES.SHEET_DELETE_COMPLETED);
-        setStage(CLEANUP_STAGES.SHEET_CHECKPOINT_STARTED);
-        await checkpoint(`
-          UPDATE app.cleanup_jobs SET sheet_deleted = true, last_error = NULL, locked_at = now()
-          WHERE id = $1 AND locked_by = $2 AND status = 'processing';
-        `, [job.id, workerId]);
+        if (held) {
+          setStage(CLEANUP_STAGES.SHEET_ARCHIVE_STARTED);
+          await markExternalDelete(job, "SHEET_ARCHIVE_IN_PROGRESS");
+          await google.archiveParcelRow(job.parcel_code, job.created_at);
+          setStage(CLEANUP_STAGES.SHEET_ARCHIVE_COMPLETED);
+          if (timestampMs(job.hold_until) > clockMs()) {
+            setStage(CLEANUP_STAGES.HOLD_RESCHEDULE_STARTED);
+            await checkpoint(`
+              UPDATE app.cleanup_jobs
+              SET sheet_deleted = true, status = 'pending', next_attempt_at = hold_until, attempts = 0,
+                last_error = NULL, locked_at = NULL, locked_by = NULL
+              WHERE id = $1 AND locked_by = $2 AND status = 'processing';
+            `, [job.id, workerId]);
+            job.sheet_deleted = true;
+            job.status = "pending";
+            setStage(CLEANUP_STAGES.HOLD_RESCHEDULE_COMPLETED);
+            return true;
+          }
+          setStage(CLEANUP_STAGES.SHEET_ARCHIVE_CHECKPOINT_STARTED);
+          await checkpoint(`
+            UPDATE app.cleanup_jobs SET sheet_deleted = true, last_error = NULL, locked_at = now()
+            WHERE id = $1 AND locked_by = $2 AND status = 'processing';
+          `, [job.id, workerId]);
+          job.sheet_deleted = true;
+          setStage(CLEANUP_STAGES.SHEET_ARCHIVE_CHECKPOINT_COMPLETED);
+        } else {
+          setStage(CLEANUP_STAGES.SHEET_DELETE_STARTED);
+          await markExternalDelete(job, "SHEET_DELETE_IN_PROGRESS");
+          await google.deleteParcel(job.parcel_code);
+          setStage(CLEANUP_STAGES.SHEET_DELETE_COMPLETED);
+          setStage(CLEANUP_STAGES.SHEET_CHECKPOINT_STARTED);
+          await checkpoint(`
+            UPDATE app.cleanup_jobs SET sheet_deleted = true, last_error = NULL, locked_at = now()
+            WHERE id = $1 AND locked_by = $2 AND status = 'processing';
+          `, [job.id, workerId]);
+        }
         job.sheet_deleted = true;
         setStage(CLEANUP_STAGES.SHEET_CHECKPOINT_COMPLETED);
+      }
+      if (held && timestampMs(job.hold_until) > clockMs()) {
+        setStage(CLEANUP_STAGES.HOLD_RESCHEDULE_STARTED);
+        await checkpoint(`
+          UPDATE app.cleanup_jobs
+          SET status = 'pending', next_attempt_at = hold_until, attempts = 0,
+            last_error = NULL, locked_at = NULL, locked_by = NULL
+          WHERE id = $1 AND locked_by = $2 AND status = 'processing';
+        `, [job.id, workerId]);
+        job.status = "pending";
+        setStage(CLEANUP_STAGES.HOLD_RESCHEDULE_COMPLETED);
+        return true;
       }
       for (const fileId of job.remaining_file_ids) {
         if (typeof fileId !== "string" || !/^[A-Za-z0-9_-]+$/.test(fileId)) {
@@ -178,13 +251,30 @@ function createParcelCleanupWorker({ database = db, google, workerId = randomUUI
         job.remaining_file_ids = job.remaining_file_ids.filter((id) => id !== fileId);
         setStage(CLEANUP_STAGES.DRIVE_CHECKPOINT_COMPLETED);
       }
+      if (held && !job.archive_purged) {
+        setStage(CLEANUP_STAGES.SHEET_ARCHIVE_PURGE_STARTED);
+        if (job.job_type === "photo_deletion") {
+          await google.purgeDeletedPhotoRows(job.parcel_code, job.archived_file_ids || []);
+        } else {
+          await google.purgeArchivedParcelRow(job.parcel_code);
+        }
+        setStage(CLEANUP_STAGES.SHEET_ARCHIVE_PURGE_COMPLETED);
+        setStage(CLEANUP_STAGES.SHEET_ARCHIVE_CHECKPOINT_STARTED);
+        await checkpoint(`
+          UPDATE app.cleanup_jobs SET archive_purged = true, last_error = NULL, locked_at = now()
+          WHERE id = $1 AND locked_by = $2 AND status = 'processing';
+        `, [job.id, workerId]);
+        job.archive_purged = true;
+        setStage(CLEANUP_STAGES.SHEET_ARCHIVE_CHECKPOINT_COMPLETED);
+      }
       setStage(CLEANUP_STAGES.JOB_COMPLETE_CHECKPOINT_STARTED);
       await checkpoint(`
         UPDATE app.cleanup_jobs
         SET status = 'completed', completed_at = now(), locked_at = NULL, locked_by = NULL,
           last_error = NULL
         WHERE id = $1 AND locked_by = $2 AND status = 'processing'
-          AND sheet_deleted AND cardinality(remaining_file_ids) = 0;
+          AND sheet_deleted AND cardinality(remaining_file_ids) = 0
+          AND (hold_until IS NULL OR archive_purged = true);
       `, [job.id, workerId]);
       setStage(CLEANUP_STAGES.JOB_COMPLETE_CHECKPOINT_COMPLETED);
       logger.info("parcel-cleanup-completed", { parcelId: job.parcel_id, jobId: job.id,
@@ -206,6 +296,12 @@ function createParcelCleanupWorker({ database = db, google, workerId = randomUUI
     busy = true;
     let processed = 0;
     try {
+      const currentTime = clockMs();
+      if (lastSnapshotPurgeAt === null || currentTime - lastSnapshotPurgeAt >= 60 * 60 * 1000) {
+        lastSnapshotPurgeAt = currentTime;
+        try { await purgeExpiredSnapshots(database); }
+        catch { logger.warn("parcel-activity-snapshot-purge-failed"); }
+      }
       if (photoOperations) {
         try { await photoOperations.sweepExpired(google, database); }
         catch { logger.warn("parcel-photo-operation-sweep-failed"); }
