@@ -12,6 +12,6 @@
   const testId = isLocal ? window.__MAP_PHAYAO_E2E_CONFIG__?.adminLiffId : "";
   window.AdminLiffConfig = Object.freeze({
     ...configured,
-    liffId: typeof testId === "string" ? testId : configured.liffId,
+    liffId: isLocal && typeof testId === "string" ? testId : configured.liffId,
   });
 })(window);
