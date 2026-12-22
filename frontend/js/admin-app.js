@@ -325,8 +325,12 @@
 
   let detailRowCounter = 0;
 
+  function landownerOf(parcel) {
+    return [parcel.landownerFirstName, parcel.landownerLastName].filter(Boolean).join(" ");
+  }
+
   function makeParcelRow(parcel) {
-    const owner = nameOf(parcel.owner || {
+    const owner = landownerOf(parcel) || nameOf(parcel.owner || {
       ownerFirstName: parcel.ownerFirstName,
       ownerLastName: parcel.ownerLastName,
       displayName: parcel.ownerDisplayName,
@@ -510,7 +514,7 @@
     }
     if (signal.aborted) return;
     // Parcels saved before the owner fields existed have no parcel owner; show whose account it is instead.
-    const landowner = [parcel.landownerFirstName, parcel.landownerLastName].filter(Boolean).join(" ");
+    const landowner = landownerOf(parcel);
     const facts = element("dl", "", "admin-map-popup-facts");
     [
       landowner ? ["เจ้าของแปลง", landowner] : ["เจ้าของบัญชี", nameOf(parcel.owner)],
@@ -560,7 +564,7 @@
     const content = element("div", "", "admin-parcel-details");
     const owner = parcel.owner || {};
     const ownerName = [owner.firstName, owner.lastName].filter(Boolean).join(" ") || owner.displayName || "ไม่ระบุชื่อ";
-    const landownerName = [parcel.landownerFirstName, parcel.landownerLastName].filter(Boolean).join(" ") || "—";
+    const landownerName = landownerOf(parcel) || "—";
     content.append(detailGroup("ข้อมูลแปลง", [
       ["รหัสแปลง", parcel.parcelCode], ["ชื่อแปลง", parcel.parcelName], ["พื้นที่", parcel.areaRai == null ? "—" : `${parcel.areaRai} ไร่`],
       ["พื้นที่ตารางเมตร", parcel.areaSqm == null ? "—" : `${parcel.areaSqm} ตร.ม.`],
