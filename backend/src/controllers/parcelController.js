@@ -10,7 +10,7 @@ const { diffParcelFields, recordActivity, recordActivityBestEffort } = require("
 const db = require("../config/database");
 const createHttpError = require("../utils/httpError");
 const { performance } = require("node:perf_hooks");
-const { logGoogleFailure, tagGoogleError } = require("../utils/googleError");
+const { isParcelSheetRowMissing, logGoogleFailure, tagGoogleError } = require("../utils/googleError");
 
 const AUTH_REQUIRED_MESSAGE = "LINE authentication required";
 const INTERNAL_ERROR_MESSAGE = "Server error";
@@ -224,8 +224,8 @@ async function deleteParcel(req, res, next) {
         const previous = await parcelImageService.getOwnedImageFiles(req.params.parcelId, appUser.id, google, client);
         fileIds = previous.fileIds;
       } catch (error) {
-        if (error?.isSheetReadFailure !== true ||
-          !["sheets-read", "sheets-header-check"].includes(error?.googleStage)) throw error;
+        if (!isParcelSheetRowMissing(error) && (error?.isSheetReadFailure !== true ||
+          !["sheets-read", "sheets-header-check"].includes(error?.googleStage))) throw error;
         logGoogleFailure("parcel-cleanup-metadata-unavailable", error, { parcelId: parcel.id });
       }
       const jobId = await parcelService.deleteOwnedParcel(req.params.parcelId, appUser.id,

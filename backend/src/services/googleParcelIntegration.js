@@ -403,7 +403,7 @@ function createGoogleParcelIntegration(env = process.env, google = require("goog
       return atGoogleStage("sheets-read", () => serializeWrite(async () => {
         await assertParcelHeaders();
         const row = await findRow(SPREADSHEET_TABS.parcels, parcelCode);
-        if (!row) throw new Error("Parcel Sheet row is missing");
+        if (!row) throw Object.assign(new Error("Parcel Sheet row is missing"), { code: "PARCEL_SHEET_ROW_MISSING" });
         if (row.cells[0] !== ownerUserId) throw new Error("Parcel Sheet owner mismatch");
         return parseParcelImages(row.cells);
       }));

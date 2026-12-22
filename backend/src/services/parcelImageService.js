@@ -3,7 +3,7 @@ const { performance } = require("node:perf_hooks");
 const parcelService = require("./parcelService");
 const parcelMirrorService = require("./parcelMirrorService");
 const createHttpError = require("../utils/httpError");
-const { logGoogleFailure, tagGoogleError } = require("../utils/googleError");
+const { isParcelSheetRowMissing, logGoogleFailure, tagGoogleError } = require("../utils/googleError");
 
 const MAX_RAW_BYTES = 12 * 1024 * 1024;
 const MAX_LONG_EDGE = 1600;
@@ -40,7 +40,11 @@ function ambiguousDriveWrite(error) {
 async function listOwnedImages(parcelId, ownerUserId, google) {
   const parcel = await parcelService.getOwnedParcelById(parcelId, ownerUserId);
   if (!google?.enabled) return [];
-  const images = await google.getParcelImages(parcel.parcelCode, ownerUserId);
+  let images;
+  try { images = await google.getParcelImages(parcel.parcelCode, ownerUserId); } catch (error) {
+    if (!isParcelSheetRowMissing(error)) throw error;
+    return [];
+  }
   return images.map(({ fileId, ...image }) => image);
 }
 

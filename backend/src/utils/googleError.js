@@ -4,7 +4,7 @@ const SAFE_CODES = new Set([
   "invalid_grant", "insufficientPermissions", "storageQuotaExceeded",
   "insufficientFilePermissions", "rateLimitExceeded", "userRateLimitExceeded",
   "notFound", "forbidden",
-  "PARCEL_IMAGE_CONFLICT",
+  "PARCEL_IMAGE_CONFLICT", "PARCEL_SHEET_ROW_MISSING",
 ]);
 const SAFE_STAGES = new Set([
   "sheets-read", "sheets-header-check", "sheets-upsert-user", "sheets-upsert-parcel",
@@ -32,6 +32,11 @@ function tagGoogleError(error, stage) {
 
 async function atGoogleStage(stage, action) {
   try { return await action(); } catch (error) { throw tagGoogleError(error, stage); }
+}
+
+// The Sheet is only a mirror: a parcel can exist in PostgreSQL without a row there.
+function isParcelSheetRowMissing(error) {
+  return error?.googleStage === "sheets-read" && error?.code === "PARCEL_SHEET_ROW_MISSING";
 }
 
 function safeCode(value) {
@@ -117,4 +122,4 @@ function uploadErrorDetails(error, currentStage) {
           status === 400 ? "ข้อมูลรูปภาพไม่ถูกต้อง" : "ไม่สามารถอัปโหลดรูปภาพได้" };
 }
 
-module.exports = { tagGoogleError, atGoogleStage, googleErrorDetails, logGoogleFailure, uploadErrorDetails };
+module.exports = { tagGoogleError, atGoogleStage, isParcelSheetRowMissing, googleErrorDetails, logGoogleFailure, uploadErrorDetails };

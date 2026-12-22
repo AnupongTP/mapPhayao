@@ -6,7 +6,7 @@ const parcelMirrorService = require("./parcelMirrorService");
 const activityLog = require("./activityLogService");
 const appUserService = require("./appUserService");
 const createHttpError = require("../utils/httpError");
-const { logGoogleFailure } = require("../utils/googleError");
+const { isParcelSheetRowMissing, logGoogleFailure } = require("../utils/googleError");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEFAULT_LIMIT = 50;
@@ -580,7 +580,8 @@ async function deleteParcelAsAdmin(parcelId, adminUserId, google, dependencies =
       const images = await google.getParcelImages(current.parcel_code, current.owner_user_id);
       fileIds = images.map((image) => image.fileId);
     } catch (error) {
-      if (error?.isSheetReadFailure !== true || !["sheets-read", "sheets-header-check"].includes(error?.googleStage)) throw error;
+      if (!isParcelSheetRowMissing(error) && (error?.isSheetReadFailure !== true ||
+        !["sheets-read", "sheets-header-check"].includes(error?.googleStage))) throw error;
       logGoogleFailure("parcel-cleanup-metadata-unavailable", error, { parcelId: id });
     }
     await client.query("BEGIN");
