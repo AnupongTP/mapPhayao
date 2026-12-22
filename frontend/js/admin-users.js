@@ -4,7 +4,7 @@
   function userListMeta(user) {
     const values = [user.phone, user.district && `อ.${user.district}`,
       user.subdistrict && `ต.${user.subdistrict}`];
-    return [...values.filter(Boolean), `แปลง ${user.parcelCount ?? 0}`].join(" · ");
+    return [...values.filter(Boolean), `${user.parcelCount ?? 0} แปลง`].join(" · ");
   }
 
   function create({ api, openParcel, thaiDateTime, detailRow, cropLabel }) {
@@ -26,7 +26,7 @@
       return el;
     }
     function userName(user) {
-      return [user.firstName, user.lastName].filter(Boolean).join(" ") || user.displayName || "—";
+      return [user.firstName, user.lastName].filter(Boolean).join(" ") || user.displayName || "ผู้ใช้ไม่มีชื่อ";
     }
     const heading = node("div", null, "admin-section-heading");
     heading.append(node("h2", "ผู้ใช้"));
@@ -83,7 +83,7 @@
     function rowFor(user) {
       return detailRow({
         title: userName(user), meta: userListMeta(user), label: "เปิดรายละเอียดผู้ใช้",
-        badge: !user.firstName && !user.lastName ? "ยังไม่กรอกชื่อ" : "",
+        badge: user.displayName && !user.firstName && !user.lastName ? "ยังไม่กรอกชื่อ" : "",
         action: () => showDetail(user.id),
       });
     }

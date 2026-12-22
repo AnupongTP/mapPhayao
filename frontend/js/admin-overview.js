@@ -34,6 +34,10 @@
     return Object.hasOwn(CROP_LABELS, value) ? CROP_LABELS[value] : value || empty;
   }
 
+  function shortDate(value) {
+    return new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
+  }
+
   const dailyCountLabels = {
     id: "dailyCountLabels",
     afterDatasetsDraw(chart) {
@@ -50,10 +54,20 @@
       ctx.restore();
     },
   };
-  const COLORS = ["#0f766e", "#0d9488", "#115e59", "#64748b", "#dbe6e1"];
+  const CROP_COLORS = new Map([["rice", "#16a34a"], ["maize", "#f59e0b"]]);
+  const OTHER_CROP_COLORS = ["#2563eb", "#9333ea", "#dc2626", "#0891b2", "#db2777", "#92400e"];
+  // A crop keeps the first colour it gets, so filtering never recolours the chart.
+  function cropColor(value) {
+    if (!value) return "#94a3b8";
+    if (!CROP_COLORS.has(value)) {
+      CROP_COLORS.set(value, OTHER_CROP_COLORS[(CROP_COLORS.size - 2) % OTHER_CROP_COLORS.length]);
+    }
+    return CROP_COLORS.get(value);
+  }
 
   function create(options) {
-    const { api, onSelect = () => {}, onDetails = () => {}, onError = () => {}, onSummary = () => {} } = options;
+    const { api, onSelect = () => {}, onDetails = () => {}, onError = () => {}, onSummary = () => {},
+      fillPopup = async () => {} } = options;
     const doc = root.document;
     const find = (selector) => doc.querySelector(selector);
     const text = (tag, value, className) => {
@@ -76,6 +90,8 @@
     let outlineRequest;
     let destroyed = false;
     let selectionFly = false;
+    let activePopup = null;
+    let cancelArrival = () => {};
 
     function report(error, controller) {
       if (!destroyed && !controller.signal.aborted && error?.name !== "AbortError") onError(error);
@@ -84,9 +100,33 @@
       const node = find(selector);
       if (node) node.textContent = String(value ?? "—");
     }
+    // Chart.js draws its tooltip inside the canvas, which is too small here and clips it.
+    let chartTip = null;
+    function hideChartTip() { if (chartTip) chartTip.hidden = true; }
+    function showChartTip({ chart, tooltip }) {
+      if (!tooltip.opacity) { hideChartTip(); return; }
+      if (!chartTip) {
+        chartTip = text("div", "", "admin-chart-tooltip");
+        chartTip.setAttribute("aria-hidden", "true");
+        doc.body.append(chartTip);
+        root.addEventListener("scroll", hideChartTip, { capture: true, passive: true });
+      }
+      chartTip.textContent = tooltip.body.flatMap(({ lines }) => lines).join(" ");
+      chartTip.hidden = false;
+      const canvas = chart.canvas.getBoundingClientRect();
+      const { width, height } = chartTip.getBoundingClientRect();
+      const left = canvas.left + tooltip.caretX - width / 2;
+      const top = canvas.top + tooltip.caretY - height - 10;
+      chartTip.style.left = `${Math.max(8, Math.min(left, doc.documentElement.clientWidth - width - 8))}px`;
+      chartTip.style.top = `${Math.max(8, top)}px`;
+    }
+    function tooltipOptions(label) {
+      return { enabled: false, external: showChartTip, callbacks: { label } };
+    }
     function setChart(key, selector, config) {
       const canvas = find(selector);
       if (!canvas || !root.Chart) return;
+      hideChartTip();
       if (charts[key]) charts[key].destroy();
       charts[key] = new root.Chart(canvas, config);
     }
@@ -103,7 +143,11 @@
         crops.forEach((crop) => {
           const label = cropLabel(crop.crop, "ไม่ระบุ");
           const percent = total ? Math.round(Number(crop.count) * 100 / total) : 0;
-          cropSummary.append(text("span", `${label} ${crop.count} (${percent}%)`));
+          const row = text("span", "");
+          const dot = text("i", "", "admin-crop-dot");
+          dot.style.backgroundColor = cropColor(crop.crop);
+          row.append(dot, `${label} ${crop.count} (${percent}%)`);
+          cropSummary.append(row);
         });
         if (!crops.length) cropSummary.append(text("span", "—"));
       }
@@ -111,9 +155,12 @@
         type: "doughnut",
         data: {
           labels: crops.map((crop) => cropLabel(crop.crop, "ไม่ระบุ")),
-          datasets: [{ data: crops.map((crop) => Number(crop.count)), backgroundColor: crops.map((_, i) => COLORS[i % COLORS.length]), borderWidth: 0 }],
+          datasets: [{ data: crops.map((crop) => Number(crop.count)), backgroundColor: crops.map((crop) => cropColor(crop.crop)), borderWidth: 0 }],
         },
-        options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { display: false } } },
+        options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: {
+          legend: { display: false },
+          tooltip: tooltipOptions(({ label, parsed }) => `${label} ${parsed} แปลง (${total ? Math.round(parsed * 100 / total) : 0}%)`),
+        } },
       });
       const daily = Array.isArray(summary.daily) ? summary.daily : [];
       const dailyCanvas = find("#overview-daily");
@@ -135,6 +182,8 @@
           return label;
         });
         dateRow.replaceChildren(...ticks);
+        const scroller = dateRow.closest(".admin-kpi-chart-scroll");
+        if (scroller) scroller.scrollLeft = scroller.scrollWidth;
       }
       setChart("daily", "#overview-daily", {
         type: "bar",
@@ -146,7 +195,11 @@
         options: {
           responsive: true, maintainAspectRatio: false, animation: false,
           layout: { padding: { top: 13 } },
-          plugins: { legend: { display: false } },
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: tooltipOptions(({ label, parsed }) => `${shortDate(label)} · ${parsed.y} แปลง`),
+          },
           scales: {
             x: { display: false, grid: { display: false } },
             y: { beginAtZero: true, display: false, grid: { display: false } },
@@ -173,12 +226,34 @@
     function popup(parcel) {
       const box = text("div", "", "admin-map-popup");
       box.append(text("strong", parcel.parcelName || parcel.parcelCode || "แปลง"));
-      box.append(text("p", parcel.parcelCode || "—"));
+      box.append(text("p", parcel.parcelCode || "—", "admin-map-popup-code"));
+      const body = text("div", "", "admin-map-popup-body");
+      const actions = text("div", "", "admin-map-popup-actions");
       const button = text("button", "รายละเอียด", "admin-map-popup-details panel-button secondary");
       button.type = "button";
       button.addEventListener("click", (event) => { event.stopPropagation(); onDetails(parcel.id); });
-      box.append(button);
-      return box;
+      actions.append(button);
+      box.append(body, actions);
+      return { box, body, actions };
+    }
+    // One popup owned by the map: outlines and clustered markers are redrawn while the map
+    // pans, and a popup bound to one of them would close with it.
+    function openParcelPopup(parcel, latlng) {
+      const controller = new root.AbortController();
+      const parts = popup(parcel);
+      const size = map.getSize();
+      const view = root.L.popup({
+        className: "admin-map-popup-shell", offset: [0, -8], autoPanPadding: [12, 12],
+        minWidth: Math.min(260, size.x - 64), maxWidth: Math.min(300, size.x - 64), maxHeight: Math.max(180, size.y - 56),
+      }).setLatLng(latlng).setContent(parts.box);
+      view.on("remove", () => {
+        controller.abort();
+        if (activePopup === view) activePopup = null;
+      });
+      view.openOn(map);
+      activePopup = view;
+      const update = () => { if (activePopup === view) view.update(); };
+      Promise.resolve(fillPopup(parts, parcel, controller.signal, update)).then(update, () => {});
     }
     function outlineStyle(id) {
       return String(id) === String(selected) && selected != null
@@ -188,15 +263,20 @@
     function initMap() {
       if (map || !root.L || !find("#admin-map")) return;
       const L = root.L;
-      map = L.map("admin-map", { zoomControl: true, scrollWheelZoom: true }).setView([19.03, 99.89], 12);
+      map = L.map("admin-map", { zoomControl: false, scrollWheelZoom: true }).setView([19.03, 99.89], 12);
+      // Popups open above a parcel, so the bottom corner stays clear of them on a phone.
+      L.control.zoom({ position: "bottomright" }).addTo(map);
       L.tileLayer("https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}", { maxZoom: 19, attribution: "Google" }).addTo(map);
       outlines = L.geoJSON([], {
         style: (feature) => outlineStyle(feature.properties.parcelId),
         onEachFeature: (feature, layer) => {
           const p = feature.properties;
           const parcel = { id: p.parcelId, parcelCode: p.parcelCode, parcelName: p.parcelName };
-          layer.bindPopup(() => popup(parcel));
-          layer.on("click", () => { select(parcel.id); onSelect(parcel.id); });
+          layer.on("click", (event) => {
+            select(parcel.id);
+            onSelect(parcel.id);
+            openParcelPopup(parcel, event.latlng);
+          });
         },
       }).addTo(map);
       if (L.markerClusterGroup) {
@@ -208,6 +288,7 @@
       } else cluster = L.layerGroup().addTo(map);
       map.on("movestart", () => { outlineRequest?.abort(); });
       map.on("moveend", () => { loadOutlines(); });
+      map.on("resize", () => { activePopup?.update(); });
     }
     async function loadOutlines() {
       outlineRequest?.abort();
@@ -244,15 +325,22 @@
       selectionFly = false;
       const marker = markers.get(selected);
       const id = selected;
+      const zoom = Math.max(17, map.getZoom());
+      cancelArrival();
       if (marker) {
-        const open = () => { if (selected === id && !destroyed) marker.openPopup(); };
-        map.once("moveend", () => {
+        const open = () => { if (selected === id && !destroyed) openParcelPopup(point, marker.getLatLng()); };
+        // A resize also ends a move; opening the popup mid-flight would leave it outside the map.
+        const arrived = () => {
+          if (selected === id && !destroyed && map.getZoom() !== zoom) return;
+          cancelArrival();
           if (selected !== id || destroyed) return;
           if (cluster?.zoomToShowLayer) cluster.zoomToShowLayer(marker, open);
           else open();
-        });
+        };
+        cancelArrival = () => { map.off("moveend", arrived); cancelArrival = () => {}; };
+        map.on("moveend", arrived);
       }
-      map.flyTo([point.lat, point.lng], Math.max(17, map.getZoom()));
+      map.flyTo([point.lat, point.lng], zoom);
     }
     async function loadPoints() {
       pointsRequest?.abort();
@@ -268,8 +356,11 @@
         points.forEach((point, id) => {
           if (!Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lng))) return;
           const marker = root.L.marker([point.lat, point.lng], { icon: markerIcon(id === selected) });
-          marker.bindPopup(() => popup(point));
-          marker.on("click", () => { select(id); onSelect(id); });
+          marker.on("click", () => {
+            select(id);
+            onSelect(id);
+            openParcelPopup(point, marker.getLatLng());
+          });
           markers.set(id, marker);
           cluster.addLayer(marker);
         });
@@ -279,6 +370,7 @@
     function refresh(nextFilters = {}) {
       filters = { q: nextFilters.q || "", tambon: nextFilters.tambon || "", crop: nextFilters.crop || "" };
       outlineRequest?.abort();
+      map?.closePopup();
       points.clear();
       markers.clear();
       cluster?.clearLayers();
@@ -305,12 +397,14 @@
       cancel();
       dayControl?.removeEventListener("change", changeDays);
       Object.values(charts).forEach((chart) => chart.destroy());
+      if (chartTip) root.removeEventListener("scroll", hideChartTip, { capture: true });
+      chartTip?.remove();
       map?.remove();
     }
     return { refresh, select, invalidateSize, cancel, destroy };
   }
 
-  const exported = { create, createDebounce, compareLabel, cropLabel };
+  const exported = { create, createDebounce, compareLabel, cropLabel, cropColor };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   if (root) root.AdminOverview = exported;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -188,6 +188,16 @@ function createAdminController({ database, googleIntegration, logger = console }
       res.set("Cache-Control", "no-store").json({ success: true, ...result });
     },
 
+    async checkStatusJobPhotos(req, res) {
+      const result = await adminStatus.checkJobPhotos(database, googleIntegration, req.params.id);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
+    async closeStatusJob(req, res) {
+      const result = await adminStatus.closeJob(database, googleIntegration, req.admin.userId, req.params.id);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
     async retryStatusJob(req, res) {
       const result = await adminStatus.retryJob(database, req.admin.userId, req.params.id);
       res.set("Cache-Control", "no-store").json({ success: true, ...result });

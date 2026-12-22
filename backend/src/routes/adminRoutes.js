@@ -58,6 +58,8 @@ function createAdminRoutes({ database, googleIntegration, requireLineAuth, lineT
   router.get("/users/:id", asyncRoute(controller.getUser));
   router.patch("/users/:id", asyncRoute(controller.updateUser));
   router.post("/status/jobs/:id/retry", asyncRoute(controller.retryStatusJob));
+  router.post("/status/jobs/:id/check-photos", asyncRoute(controller.checkStatusJobPhotos));
+  router.post("/status/jobs/:id/close", asyncRoute(controller.closeStatusJob));
 
   router.get("/log", asyncRoute(controller.listLog));
   router.post("/log/:id/revert", asyncRoute(controller.revertUpdate));

@@ -1,6 +1,7 @@
 const defaultDatabase = require("../config/database");
 const createHttpError = require("../utils/httpError");
 const { recordActivity } = require("./activityLogService");
+const { parseParcelImages } = require("./googleParcelIntegration");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -120,4 +121,111 @@ async function retryJob(database = defaultDatabase, adminUserId, jobId) {
   return { retried: true };
 }
 
-module.exports = { getStatus, retryJob, _private: { jobStatus, withTransaction } };
+const FILE_ID = /^[A-Za-z0-9_-]+$/;
+const CONTROL_PHOTO_LIMIT = 3;
+
+function isMissingPhotoError(error) {
+  return (error?.googleStage === "apps-script-read" && error?.bridgeCategory === "rejected") ||
+    ["drive-file-not-found", "drive-file-invalid"].includes(error?.driveReadCategory);
+}
+
+async function readPhotoState(google, fileId) {
+  if (typeof fileId !== "string" || !FILE_ID.test(fileId)) return "unknown";
+  try {
+    const stream = await google.getImage(fileId);
+    stream?.on?.("error", () => {});
+    stream?.destroy?.();
+    return "present";
+  } catch (error) {
+    return isMissingPhotoError(error) ? "missing" : "unknown";
+  }
+}
+
+// The bridge answers a missing file and a broken Drive connection the same way, so "missing"
+// counts only when a photo that is still in use can be read right after.
+async function canReadKnownPhoto(google, excludedIds) {
+  let rows;
+  try { rows = await google.readDashboardRows(); } catch { return false; }
+  let tried = 0;
+  for (const row of rows.reverse()) {
+    let images;
+    try { images = parseParcelImages(row); } catch { continue; }
+    const image = images.find(({ fileId }) => !excludedIds.includes(fileId));
+    if (!image) continue;
+    if (await readPhotoState(google, image.fileId) === "present") return true;
+    tried += 1;
+    if (tried >= CONTROL_PHOTO_LIMIT) return false;
+  }
+  return false;
+}
+
+function assertClosable(job) {
+  if (!job) throw createHttpError(404, "ไม่พบงานในคิว");
+  if (job.status !== "failed") throw createHttpError(409, "งานนี้ไม่ได้อยู่ในสถานะล้มเหลว");
+  if (!job.remaining_file_ids?.length) throw createHttpError(409, "งานนี้ไม่มีรูปค้าง กรุณากดลองใหม่");
+}
+
+async function inspectJobPhotos(database, google, jobId) {
+  if (typeof jobId !== "string" || !UUID.test(jobId)) throw createHttpError(400, "งานในคิวไม่ถูกต้อง");
+  const selected = await getDatabase(database).query(`
+    SELECT id, status, remaining_file_ids FROM app.cleanup_jobs WHERE id = $1;
+  `, [jobId]);
+  const job = selected.rows[0];
+  assertClosable(job);
+  if (!google?.enabled) throw createHttpError(503, "ระบบเก็บรูปยังไม่พร้อมใช้งาน");
+  const fileIds = job.remaining_file_ids;
+  let states = [];
+  for (const fileId of fileIds) states.push(await readPhotoState(google, fileId));
+  if (states.includes("missing") && !await canReadKnownPhoto(google, fileIds)) {
+    states = states.map((state) => state === "missing" ? "unknown" : state);
+  }
+  return { fileIds, states, canClose: states.every((state) => state === "missing") };
+}
+
+async function checkJobPhotos(database = defaultDatabase, google, jobId) {
+  const { states, canClose } = await inspectJobPhotos(database, google, jobId);
+  return { files: states.map((result, index) => ({ number: index + 1, result })), canClose };
+}
+
+async function closeJob(database = defaultDatabase, google, adminUserId, jobId) {
+  if (typeof adminUserId !== "string" || !UUID.test(adminUserId)) {
+    throw createHttpError(400, "ข้อมูลผู้ดูแลไม่ถูกต้อง");
+  }
+  const { fileIds, canClose } = await inspectJobPhotos(database, google, jobId);
+  if (!canClose) throw createHttpError(409, "ยังยืนยันไม่ได้ว่ารูปหายไปแล้ว กรุณาตรวจรูปอีกครั้ง");
+
+  await withTransaction(database, async (client) => {
+    const selected = await client.query(`
+      SELECT id, parcel_id, parcel_code, status, attempts, last_error, remaining_file_ids
+      FROM app.cleanup_jobs
+      WHERE id = $1
+      FOR UPDATE;
+    `, [jobId]);
+    const job = selected.rows[0];
+    assertClosable(job);
+    if (job.remaining_file_ids.length !== fileIds.length ||
+      job.remaining_file_ids.some((fileId, index) => fileId !== fileIds[index])) {
+      throw createHttpError(409, "งานนี้เปลี่ยนไปแล้ว กรุณาตรวจรูปอีกครั้ง");
+    }
+    // Back to the queue without files: the worker still clears the Sheet archive rows and completes it.
+    await client.query(`
+      UPDATE app.cleanup_jobs
+      SET remaining_file_ids = '{}', status = 'pending', attempts = 0, next_attempt_at = now(),
+        last_error = NULL, locked_at = NULL, locked_by = NULL
+      WHERE id = $1 AND status = 'failed';
+    `, [jobId]);
+    await recordActivity(client, {
+      actorUserId: adminUserId,
+      actorKind: "admin",
+      action: "job.close",
+      parcel: { id: job.parcel_id || null, parcelCode: job.parcel_code },
+      changes: {
+        last_error: { from: job.last_error, to: null },
+        remaining_files: { from: fileIds.length, to: 0 },
+      },
+    });
+  });
+  return { closed: true };
+}
+
+module.exports = { getStatus, retryJob, checkJobPhotos, closeJob, _private: { jobStatus, withTransaction } };

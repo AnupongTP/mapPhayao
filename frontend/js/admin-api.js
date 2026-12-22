@@ -74,6 +74,8 @@
     claim: (code) => request("/claim", { method: "POST", body: { code } }),
     listAdmins: () => request("/admins"),
     getStatus: () => request("/status"),
+    checkCleanupJobPhotos: (id) => request(`/status/jobs/${encoded(id)}/check-photos`, { method: "POST", body: {} }),
+    closeCleanupJob: (id) => request(`/status/jobs/${encoded(id)}/close`, { method: "POST", body: {} }),
     retryCleanupJob: (id) => request(`/status/jobs/${encoded(id)}/retry`, { method: "POST", body: {} }),
     createInvite: (expiresInDays) => request("/invites", { method: "POST", body: { expiresInDays } }),
     revokeInvite: (hash) => request(`/invites/${encoded(hash)}/revoke`, { method: "POST", body: {} }),
@@ -85,7 +87,7 @@
     listUsers: ({ signal, ...filters } = {}) => request(`/users?${query(filters)}`, { signal }),
     getUser: (id, options = {}) => request(`/users/${encoded(id)}`, options),
     updateUser: (id, body) => request(`/users/${encoded(id)}`, { method: "PATCH", body }),
-    getParcel: (id) => request(`/parcels/${encoded(id)}`),
+    getParcel: (id, signal) => request(`/parcels/${encoded(id)}`, { signal }),
     updateOwnerContact: (id, contact) => request(`/parcels/${encoded(id)}/owner-contact`, { method: "PATCH", body: contact }),
     updateParcel: (id, data) => request(`/parcels/${encoded(id)}`, { method: "PATCH", body: data }),
     deleteParcel: (id, confirmParcelCode) => request(`/parcels/${encoded(id)}`, {

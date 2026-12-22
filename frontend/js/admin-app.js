@@ -103,13 +103,14 @@
     landowner_first_name: "ชื่อเจ้าของแปลง", landowner_last_name: "นามสกุลเจ้าของแปลง",
     address_moo: "หมู่ที่", address_village: "หมู่บ้าน", address_subdistrict: "ตำบล",
     address_district: "อำเภอ", phone: "เบอร์โทร", last_error: "เหตุผลล่าสุด", attempts: "จำนวนครั้ง",
+    remaining_files: "ไฟล์ที่เหลือ",
   };
   const ACTION_LABELS = {
     "parcel.create": "เพิ่มแปลง", "parcel.update": "แก้ไขแปลง", "parcel.delete": "ลบแปลง",
     "parcel.restore": "กู้คืนแปลง", "parcel.revert": "ย้อนการแก้ไข", "parcel.photos_add": "เพิ่มรูป",
     "parcel.photos_remove": "นำรูปออก", "photo.restore": "กู้คืนรูป", "admin.claim": "เข้าร่วมผู้ดูแล",
     "admin.invite_create": "สร้างคำเชิญ", "admin.invite_revoke": "ยกเลิกคำเชิญ", "admin.remove": "นำผู้ดูแลออก",
-    "job.retry": "ลองใหม่", "user.update": "แก้ไขข้อมูลผู้ใช้",
+    "job.retry": "ลองใหม่", "job.close": "ปิดงานลบรูป", "user.update": "แก้ไขข้อมูลผู้ใช้",
   };
 
   function element(tag, text = "", className = "") {
@@ -493,6 +494,45 @@
       if (!photos.isConnected || !$("#parcel-dialog").open) break;
       await loadPhoto(photos, () => API.getParcelImage(parcel.id, index), `รูปแปลง ${index + 1}`, state.objectUrls);
     }
+  }
+
+  async function fillMapPopup({ body, actions }, { id }, signal, update) {
+    const urls = [];
+    signal.addEventListener("abort", () => clearObjectUrls(urls), { once: true });
+    body.append(element("p", "กำลังโหลดข้อมูล…", "admin-map-popup-status"));
+    let parcel;
+    try {
+      const response = await API.getParcel(id, signal);
+      parcel = response.parcel || response;
+    } catch {
+      if (!signal.aborted) body.replaceChildren(element("p", "โหลดข้อมูลไม่สำเร็จ", "admin-map-popup-status"));
+      return;
+    }
+    if (signal.aborted) return;
+    const facts = element("dl", "", "admin-map-popup-facts");
+    [
+      ["เจ้าของ", nameOf(parcel.owner)],
+      ["พืช", [cropLabel(parcel.cropType), parcel.riceVariety].filter(Boolean).join(" · ")],
+      ["พื้นที่", parcel.areaRai == null ? "—" : `${parcel.areaRai} ไร่`],
+      ["วันปลูก", formatAdminDate(parcel.plantingDate)],
+      ["แหล่งน้ำ", waterLabel(parcel.waterSources, parcel.waterSourceOther)],
+    ].forEach(([label, value]) => facts.append(element("dt", label), element("dd", value)));
+    body.replaceChildren(facts);
+    const coordinate = parcelCoordinate(parcel);
+    if (coordinate !== "—") {
+      const link = element("a", "นำทาง", "panel-button secondary admin-map-popup-navigate");
+      link.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(coordinate.replace(" ", ""))}`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      actions.append(link);
+    }
+    const first = (Array.isArray(parcel.images) ? parcel.images : [])[0];
+    if (!first) return;
+    const photo = element("div", "", "admin-map-popup-photo");
+    body.prepend(photo);
+    update();
+    await loadPhoto(photo, () => API.getParcelImage(id, first.index), "รูปแปลง 1", urls);
+    if (signal.aborted) clearObjectUrls(urls);
   }
 
   async function openParcel(id) {
@@ -978,15 +1018,17 @@
   function makeAdminRow(admin) {
     const row = element("article", "", "admin-row");
     const main = element("div", "", "admin-row-main");
-    main.append(element("p", nameOf(admin), "admin-row-title"));
+    const heading = element("div", "", "admin-row-heading");
+    heading.append(element("p", nameOf(admin), "admin-row-title"));
+    main.append(heading);
     if (admin.displayName) main.append(element("p", admin.displayName, "admin-row-meta"));
     const actions = element("div", "", "admin-row-actions");
-    if (admin.isOwner) main.append(element("span", "เจ้าของระบบ", "admin-badge"));
+    if (admin.isOwner) heading.append(element("span", "เจ้าของระบบ", "admin-badge"));
     const isSelf = Boolean(admin.isSelf || admin.isCurrentUser);
     const userId = admin.userId || admin.id;
     if (!admin.isOwner && !isSelf && userId) {
       actions.append(actionButton("นำผู้ดูแลออก", () => confirmRemoveAdmin({ ...admin, userId }), "panel-button danger", "trash"));
-    } else if (isSelf) main.append(element("span", "บัญชีของคุณ", "admin-badge"));
+    } else if (isSelf) heading.append(element("span", "บัญชีของคุณ", "admin-badge"));
     row.append(main, actions);
     return row;
   }
@@ -1085,10 +1127,53 @@
       const actions = element("div", "", "admin-row-actions");
       const retry = actionButton("ลองใหม่", () => retryStatusJob(job, retry), "panel-button secondary", "redo");
       retry.dataset.retryJob = String(job.id);
+      if (remaining > 0) {
+        const outcome = element("p", "", "admin-row-detail");
+        outcome.setAttribute("role", "status");
+        outcome.hidden = true;
+        main.append(outcome);
+        const close = actionButton("ปิดงาน", () => closeStatusJob(job, close), "panel-button primary", "check");
+        close.hidden = true;
+        const check = actionButton("ตรวจรูป", () => checkStatusJob(job, check, close, outcome), "panel-button secondary");
+        actions.append(check, close);
+      }
       actions.append(retry);
       row.append(main, actions);
     } else row.append(main);
     return row;
+  }
+
+  const PHOTO_CHECK_TEXT = { missing: "ไม่พบรูปแล้ว", present: "รูปยังอยู่", unknown: "ตรวจไม่ได้" };
+
+  async function checkStatusJob(job, button, close, outcome) {
+    button.disabled = true;
+    close.hidden = true;
+    outcome.hidden = false;
+    outcome.textContent = "กำลังตรวจรูป…";
+    try {
+      const { files = [], canClose } = await API.checkCleanupJobPhotos(job.id);
+      const lines = files.map(({ number, result }) => `รูป ${number}: ${PHOTO_CHECK_TEXT[result] || PHOTO_CHECK_TEXT.unknown}`);
+      if (canClose) lines.push("ไม่เหลือรูปให้ลบแล้ว ปิดงานได้");
+      else if (files.some(({ result }) => result === "unknown")) lines.push("เชื่อมต่อ Drive ไม่แน่นอน ลองตรวจอีกครั้งภายหลัง");
+      else lines.push("ยังมีรูปอยู่ใน Drive กดลองใหม่เพื่อลบ");
+      outcome.textContent = lines.join("\n");
+      close.hidden = !canClose;
+    } catch (error) {
+      outcome.textContent = error.message || "ตรวจรูปไม่สำเร็จ";
+    } finally { button.disabled = false; }
+  }
+
+  async function closeStatusJob(job, button) {
+    button.disabled = true;
+    try {
+      await API.closeCleanupJob(job.id);
+      state.loaded.delete("log");
+      setNotice($("#admin-notice"), "ปิดงานแล้ว", "success");
+      await loadStatus();
+    } catch (error) {
+      setNotice($("#admin-notice"), error.message || "ปิดงานไม่สำเร็จ", "error");
+      if (button.isConnected) button.disabled = false;
+    }
   }
 
   async function retryStatusJob(job, button) {
@@ -1245,7 +1330,7 @@
   function bindEvents() {
     state.overview = root.AdminOverview.create({
       api: API, onSelect: (id) => highlightParcelRow(id, true),
-      onDetails: openParcel, onSummary: renderTambonOptions,
+      onDetails: openParcel, onSummary: renderTambonOptions, fillPopup: fillMapPopup,
       onError: (error) => setNotice($("#admin-notice"), error.message || "โหลดข้อมูลแปลงไม่สำเร็จ", "error"),
     });
     state.users = root.AdminUsers.create({ api: API, openParcel, thaiDateTime, detailRow, cropLabel });
