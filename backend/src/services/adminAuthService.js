@@ -148,8 +148,15 @@ async function claimCode(database, userId, code) {
   });
 }
 
-async function createInvite(database, actorUserId) {
+function publicInviteExpiry(value) {
+  return value === Infinity || value === "infinity" ? null : value ?? null;
+}
+
+async function createInvite(database, actorUserId, expiresInDays = 7) {
   const actor = validUserId(actorUserId);
+  if (![1, 7, 15, 30, null].includes(expiresInDays)) {
+    throw createHttpError(400, "ระยะเวลาคำเชิญไม่ถูกต้อง");
+  }
   return withTransaction(getDatabase(database), async (client) => {
     await lockAdminMembership(client);
     const pending = await client.query(`
@@ -163,11 +170,12 @@ async function createInvite(database, actorUserId) {
     const code = generateCode();
     const inserted = await client.query(`
       INSERT INTO app.admin_codes (code_hash, kind, created_by, expires_at)
-      VALUES ($1, 'invite', $2, now() + ($3::int * interval '1 hour'))
+      VALUES ($1, 'invite', $2, CASE WHEN $3::int IS NULL THEN 'infinity'::timestamptz
+        ELSE now() + ($3::int * interval '1 day') END)
       RETURNING expires_at;
-    `, [hashCode(code), actor, CODE_TTL_HOURS]);
+    `, [hashCode(code), actor, expiresInDays]);
     await recordActivity(client, { actorUserId: actor, actorKind: "admin", action: "admin.invite_create" });
-    return { code, expiresAt: inserted.rows[0]?.expires_at || null };
+    return { code, expiresAt: publicInviteExpiry(inserted.rows[0]?.expires_at) };
   });
 }
 
@@ -218,7 +226,7 @@ async function listPendingInvites(database = databaseDefault) {
   return result.rows.map((row) => ({
     codeHash: row.code_hash,
     createdAt: row.created_at,
-    expiresAt: row.expires_at,
+    expiresAt: publicInviteExpiry(row.expires_at),
     createdBy: row.created_by || null,
   }));
 }

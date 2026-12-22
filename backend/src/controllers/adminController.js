@@ -3,6 +3,7 @@ const adminParcels = require("../services/adminParcelService");
 const adminLog = require("../services/adminLogService");
 const adminTrash = require("../services/adminTrashService");
 const adminStatus = require("../services/adminStatusService");
+const adminUsers = require("../services/adminUserService");
 const defaultDatabase = require("../config/database");
 const createHttpError = require("../utils/httpError");
 
@@ -60,7 +61,7 @@ function createAdminController({ database, googleIntegration, logger = console }
     },
 
     async createInvite(req, res) {
-      const result = await adminAuth.createInvite(database, req.admin.userId);
+      const result = await adminAuth.createInvite(database, req.admin.userId, req.body?.expiresInDays);
       res.set("Cache-Control", "no-store").status(201).json({ success: true, ...result });
     },
 
@@ -80,7 +81,32 @@ function createAdminController({ database, googleIntegration, logger = console }
     },
 
     async listOutlines(req, res) {
-      const result = await adminParcels.listOutlines(database, req.query.bbox);
+      const result = await adminParcels.listOutlines(database, req.query.bbox, req.query);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
+    async getOverview(req, res) {
+      const result = await adminParcels.getOverview(database, req.query);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
+    async listPoints(req, res) {
+      const result = await adminParcels.listPoints(database, req.query);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
+    async listUsers(req, res) {
+      const result = await adminUsers.listUsers(database, req.query);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
+    async getUser(req, res) {
+      const result = await adminUsers.getUser(database, req.params.id);
+      res.set("Cache-Control", "no-store").json({ success: true, ...result });
+    },
+
+    async updateUser(req, res) {
+      const result = await adminUsers.updateUser(database, req.admin.userId, req.params.id, req.body, googleIntegration);
       res.set("Cache-Control", "no-store").json({ success: true, ...result });
     },
 

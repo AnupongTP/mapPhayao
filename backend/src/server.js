@@ -83,7 +83,6 @@ const activeDashboardRoutes = dashboardRoutes.createDashboardRoutes({
   now: dependencies.dashboardNow,
 });
 app.locals.dashboardService = activeDashboardRoutes.dashboardService;
-app.use("/api/public/dashboard", activeDashboardRoutes);
 
 if (process.env.ADMIN_ENABLED === "true") {
   app.use("/api/admin", createAdminRoutes({

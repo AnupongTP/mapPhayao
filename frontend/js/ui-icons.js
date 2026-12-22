@@ -18,6 +18,7 @@
   "chart": "<rect x=\"3.5\" y=\"12\" width=\"4.6\" height=\"8.5\" rx=\"1.8\" fill=\"#fff\"/><rect x=\"9.7\" y=\"4\" width=\"4.6\" height=\"16.5\" rx=\"1.8\" fill=\"#fff\"/><rect x=\"15.9\" y=\"8.5\" width=\"4.6\" height=\"12\" rx=\"1.8\" fill=\"#fff\"/>",
   "info": "<circle cx=\"12\" cy=\"12\" r=\"9.5\" fill=\"#fff\"/><circle cx=\"12\" cy=\"7.8\" r=\"1.5\" fill=\"#000\"/><path d=\"M12 11.2v5.6\" fill=\"none\" stroke=\"#000\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
   "folder": "<path d=\"M3 7a2.5 2.5 0 012.5-2.5h4l2 2.2h7A2.5 2.5 0 0121 9.2v8.3a2.5 2.5 0 01-2.5 2.5h-13A2.5 2.5 0 013 17.5z\" fill=\"#fff\"/><path d=\"M3.8 10.6h16.4\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "user": "<circle cx=\"12\" cy=\"7.8\" r=\"4.1\" fill=\"#fff\"/><path d=\"M4.2 19.1a7.8 6.5 0 0115.6 0v.4a1.5 1.5 0 01-1.5 1.5H5.7a1.5 1.5 0 01-1.5-1.5z\" fill=\"#fff\"/>",
   "edit": "<path d=\"M15.2 3.6a2.3 2.3 0 013.2 0l2 2a2.3 2.3 0 010 3.2L9 20.2H3.8V15z\" fill=\"#fff\"/><path d=\"M13.4 5.6l5 5\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
   "pointer": "<path d=\"M5 3.5l14 7.2-6 1.8 3.6 6.8-2.8 1.5-3.6-6.8L5.8 18z\" fill=\"#fff\" stroke=\"#fff\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/>",
   "zoom": "<path d=\"M15.6 15.6l5 5\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"10.2\" cy=\"10.2\" r=\"7.4\" fill=\"#fff\"/><path d=\"M10.2 7v6.4M7 10.2h6.4\" fill=\"none\" stroke=\"#000\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
@@ -66,6 +67,7 @@
   "locate": "locate",
   "parcels": "parcels",
   "save": "save",
+  "user": "user",
   "undo": "undo"
 });
   const TEXT_ICON = Object.freeze({

@@ -87,8 +87,8 @@
   const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
   const state = {
     liff: null, user: null, me: null, section: "parcels", parcelCursor: null,
-    parcelFilters: {}, logCursor: null, logFilters: {}, parcels: [], map: null,
-    mapLayer: null, mapMoveTimer: 0, detail: null, objectUrls: [], trashUrls: [],
+    parcelFilters: {}, logCursor: null, logFilters: {}, parcels: [], selectedParcelId: null,
+    parcelRequest: null, overview: null, users: null, detail: null, objectUrls: [], trashUrls: [],
     reauthStarted: false, loaded: new Set(), pendingSheetSync: new Map(),
   };
 
@@ -96,8 +96,8 @@
     ["rain", "น้ำฝน"], ["irrigation", "ระบบชลประทาน"], ["surface", "แม่น้ำ / ลำห้วย / คลองธรรมชาติ"],
     ["pond", "สระ / บ่อกักเก็บน้ำ"], ["groundwater", "น้ำบาดาล"], ["other", "อื่น ๆ"],
   ];
-  const CROP_LABELS = { rice: "ข้าว", maize: "ข้าวโพด" };
   const FIELD_LABELS = {
+    first_name: "ชื่อ", last_name: "นามสกุล",
     parcel_name: "ชื่อแปลง", crop_type: "ชนิดพืช", rice_variety: "พันธุ์", planting_date: "วันที่ปลูก",
     note: "หมายเหตุ", water_sources: "การใช้น้ำในแปลง", water_source_other: "แหล่งน้ำอื่น ๆ",
     landowner_first_name: "ชื่อเจ้าของแปลง", landowner_last_name: "นามสกุลเจ้าของแปลง",
@@ -109,7 +109,7 @@
     "parcel.restore": "กู้คืนแปลง", "parcel.revert": "ย้อนการแก้ไข", "parcel.photos_add": "เพิ่มรูป",
     "parcel.photos_remove": "นำรูปออก", "photo.restore": "กู้คืนรูป", "admin.claim": "เข้าร่วมผู้ดูแล",
     "admin.invite_create": "สร้างคำเชิญ", "admin.invite_revoke": "ยกเลิกคำเชิญ", "admin.remove": "นำผู้ดูแลออก",
-    "job.retry": "ลองใหม่", "user.update": "แก้ไขข้อมูลเจ้าของ",
+    "job.retry": "ลองใหม่", "user.update": "แก้ไขข้อมูลผู้ใช้",
   };
 
   function element(tag, text = "", className = "") {
@@ -144,7 +144,7 @@
     setNotice($("#auth-notice"), message, tone);
   }
 
-  function cropLabel(value) { return CROP_LABELS[value] || value || "—"; }
+  const { cropLabel } = root.AdminOverview;
   function nameOf(person) {
     const name = [person?.firstName || person?.ownerFirstName, person?.lastName || person?.ownerLastName].filter(Boolean).join(" ").trim();
     return name || person?.displayName || "ไม่ระบุชื่อ";
@@ -258,6 +258,7 @@
 
   function bindNavigation() {
     $$("[data-section]").forEach((button) => button.addEventListener("click", async () => {
+      if (state.section === "users" && button.dataset.section !== "users") state.users.deactivate();
       state.section = button.dataset.section;
       $$("[data-section]").forEach((item) => {
         const active = item.dataset.section === state.section;
@@ -272,8 +273,12 @@
   }
 
   async function loadSection(section, force = false) {
-    if (!force && state.loaded.has(section) && !["trash", "admins", "status"].includes(section)) return;
-    if (section === "parcels") await loadParcels(true);
+    if (!force && state.loaded.has(section) && !["parcels", "trash", "admins", "status", "users", "log"].includes(section)) return;
+    if (section === "parcels") {
+      state.overview.invalidateSize();
+      await loadParcels(true);
+    }
+    else if (section === "users") await state.users.load();
     else if (section === "log") await loadLog(true);
     else if (section === "trash") await loadTrash();
     else if (section === "admins") await loadAdmins();
@@ -281,22 +286,52 @@
     state.loaded.add(section);
   }
 
+  async function refreshAfterParcelMutation() {
+    if (state.section === "parcels") await loadParcels(true);
+    if (state.section === "users") await state.users.load();
+  }
+
+  function detailRow({ title, meta, action, label, badge }) {
+    const row = element("button", "", "admin-row admin-detail-row");
+    row.type = "button";
+    row.setAttribute("aria-label", `${label} ${title}`);
+    const main = element("span", "", "admin-row-main");
+    const metadata = element("span", meta, "admin-row-meta");
+    metadata.id = `admin-row-meta-${++detailRowCounter}`;
+    row.setAttribute("aria-describedby", metadata.id);
+    main.append(element("span", title, "admin-row-title"));
+    if (badge) main.append(element("span", badge, "admin-badge"));
+    main.append(metadata);
+    row.append(main);
+    const chevron = root.MapUiIcons?.create("chevron-down");
+    if (chevron) {
+      chevron.classList.add("admin-row-chevron");
+      row.append(chevron);
+    }
+    row.addEventListener("click", action);
+    return row;
+  }
+
+  let detailRowCounter = 0;
+
   function makeParcelRow(parcel) {
-    const row = element("article", "", "admin-row");
-    const main = element("div", "", "admin-row-main");
-    const title = element("button", parcel.parcelName || parcel.parcelCode || "แปลง", "admin-row-title admin-row-link");
-    title.type = "button";
-    title.addEventListener("click", () => openParcel(parcel.id));
     const owner = nameOf(parcel.owner || {
       ownerFirstName: parcel.ownerFirstName,
       ownerLastName: parcel.ownerLastName,
       displayName: parcel.ownerDisplayName,
     });
     const meta = [parcel.parcelCode, cropLabel(parcel.cropType), parcel.riceVariety, owner, `แก้ไขล่าสุด ${thaiDateTime(parcel.updatedAt || parcel.createdAt)}`].filter(Boolean).join(" · ");
-    main.append(title, element("p", meta, "admin-row-meta"));
-    const actions = element("div", "", "admin-row-actions");
-    actions.append(actionButton("รายละเอียด", () => openParcel(parcel.id), "panel-button secondary", "info"));
-    row.append(main, actions);
+    const row = detailRow({
+      title: parcel.parcelName || parcel.parcelCode || "แปลง",
+      meta, label: "เปิดรายละเอียดแปลง",
+      action: () => {
+        highlightParcelRow(parcel.id);
+        state.overview.select(parcel.id, { fly: true });
+        openParcel(parcel.id);
+      },
+    });
+    row.dataset.parcelId = parcel.id;
+    row.classList.toggle("is-selected", parcel.id === state.selectedParcelId);
     return row;
   }
 
@@ -309,79 +344,69 @@
       state.parcelFilters = readParcelFilters();
       list.replaceChildren();
       state.parcels = [];
+      state.overview.refresh(state.parcelFilters);
     }
+    state.parcelRequest?.abort();
+    const controller = new AbortController();
+    state.parcelRequest = controller;
     loading.hidden = false;
     empty.hidden = true;
     $("#parcel-more").hidden = true;
     try {
-      const response = await API.listParcels({ ...state.parcelFilters, cursor: state.parcelCursor });
+      const response = await API.listParcels({ ...state.parcelFilters, cursor: state.parcelCursor }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       const parcels = Array.isArray(response.parcels) ? response.parcels : [];
       state.parcels.push(...parcels);
       parcels.forEach((parcel) => list.append(makeParcelRow(parcel)));
       state.parcelCursor = response.nextCursor || null;
       $("#parcel-more").hidden = !state.parcelCursor;
       empty.hidden = state.parcels.length > 0;
-      if (state.map && !$("#parcel-map-wrap").hidden) await loadOutlines();
     } catch (error) {
-      setNotice($("#admin-notice"), error.message || "โหลดรายการแปลงไม่สำเร็จ", "error");
+      if (!controller.signal.aborted) setNotice($("#admin-notice"), error.message || "โหลดรายการแปลงไม่สำเร็จ", "error");
     } finally {
-      loading.hidden = true;
+      if (!controller.signal.aborted) loading.hidden = true;
     }
   }
 
   function readParcelFilters() {
     const form = $("#parcel-filter-form");
-    return { q: form.elements.q.value.trim(), crop: form.elements.crop.value };
+    return { q: form.elements.q.value.trim(), crop: form.elements.crop.value, tambon: form.elements.tambon.value };
   }
 
-  function initMap() {
-    if (state.map || !root.L || !$("#admin-map")) return state.map;
-    state.map = root.L.map("admin-map", { zoomControl: true, scrollWheelZoom: true }).setView([19.03, 99.89], 12);
-    root.L.tileLayer("https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}", {
-      maxZoom: 19, attribution: "Google",
-    }).addTo(state.map);
-    state.mapLayer = root.L.geoJSON([], {
-      style: () => ({ color: "#0f766e", weight: 2, fillColor: "#0f766e", fillOpacity: 0.12 }),
-      onEachFeature: (feature, layer) => layer.on("click", () => {
-        const id = feature?.properties?.parcelId;
-        if (id) openParcel(id);
-      }),
-    }).addTo(state.map);
-    state.map.on("moveend", () => {
-      root.clearTimeout(state.mapMoveTimer);
-      state.mapMoveTimer = root.setTimeout(() => { if (state.section === "parcels") loadOutlines(); }, 250);
-    });
-    return state.map;
-  }
-
-  async function loadOutlines() {
-    if (!state.map || !state.mapLayer || state.section !== "parcels") return;
-    try {
-      const response = await API.listOutlines(state.map.getBounds().toBBoxString());
-      state.mapLayer.clearLayers();
-      state.mapLayer.addData(response);
-    } catch (error) {
-      setNotice($("#admin-notice"), error.message || "โหลดขอบเขตแปลงไม่สำเร็จ", "error");
+  async function highlightParcelRow(id, scroll = false) {
+    state.selectedParcelId = id;
+    let selected = $$("#parcel-list [data-parcel-id]").find((row) => row.dataset.parcelId === id);
+    while (!selected && scroll && state.parcelCursor && state.selectedParcelId === id && state.section === "parcels") {
+      const cursor = state.parcelCursor;
+      await loadParcels();
+      selected = $$("#parcel-list [data-parcel-id]").find((row) => row.dataset.parcelId === id);
+      if (cursor === state.parcelCursor) break;
     }
+    if (state.selectedParcelId !== id) return;
+    $$("#parcel-list [data-parcel-id]").forEach((row) => {
+      row.classList.toggle("is-selected", row === selected);
+    });
+    if (scroll && selected) selected.scrollIntoView({ block: "nearest" });
   }
 
-  function setParcelView(view) {
-    const mapMode = view === "map";
-    $("#parcel-list").hidden = mapMode;
-    $("#parcel-more").hidden = mapMode || !state.parcelCursor;
-    $("#parcel-map-wrap").hidden = !mapMode;
-    $$("[data-parcel-view]").forEach((button) => {
-      const active = button.dataset.parcelView === view;
-      button.classList.toggle("is-active", active);
-      button.setAttribute("aria-pressed", String(active));
+  function renderTambonOptions(summary) {
+    const field = $("#parcel-filter-form").elements.tambon;
+    const selected = field.value;
+    const selectedLabel = field.selectedOptions[0]?.textContent;
+    const all = element("option", "ทุกตำบล");
+    all.value = "";
+    const options = (summary.tambons || []).map((item) => {
+      const option = element("option", item.name);
+      option.value = item.code;
+      return option;
     });
-    if (mapMode) {
-      const map = initMap();
-      if (map) {
-        root.requestAnimationFrame(() => map.invalidateSize());
-        loadOutlines();
-      } else setNotice($("#admin-notice"), "แผนที่ยังไม่พร้อมใช้งาน", "error");
+    if (selected && !options.some((option) => option.value === selected)) {
+      const option = element("option", selectedLabel || "ตำบลที่เลือก");
+      option.value = selected;
+      options.push(option);
     }
+    field.replaceChildren(all, ...options);
+    field.value = selected;
   }
 
   function fieldPair(container, label, value) {
@@ -409,6 +434,29 @@
     target.splice(0).forEach((url) => { try { root.URL.revokeObjectURL(url); } catch { /* Ignore browser cleanup errors. */ } });
   }
 
+  async function loadPhoto(parent, fetchPhoto, alt, urls) {
+    const placeholder = element("div", "", "admin-photo admin-photo-placeholder");
+    placeholder.setAttribute("role", "status");
+    placeholder.setAttribute("aria-label", "กำลังโหลดรูป");
+    const spinner = element("span", "", "admin-photo-spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    placeholder.append(spinner, element("span", "กำลังโหลดรูป"));
+    parent.append(placeholder);
+    try {
+      const blob = await fetchPhoto();
+      if (!placeholder.isConnected) return;
+      const url = root.URL.createObjectURL(blob);
+      urls.push(url);
+      const photo = element("img", "", "admin-photo");
+      photo.alt = alt;
+      photo.src = url;
+      placeholder.replaceWith(photo);
+    } catch {
+      placeholder.setAttribute("aria-label", "โหลดรูปไม่สำเร็จ");
+      placeholder.replaceChildren(element("span", "โหลดรูปไม่สำเร็จ"));
+    }
+  }
+
   async function loadParcelPhotos(parcel, parent) {
     const images = Array.isArray(parcel.images) ? parcel.images : [];
     const group = element("section", "", "admin-detail-group");
@@ -419,18 +467,8 @@
     for (const image of images) {
       const index = Number(image?.index);
       if (!Number.isInteger(index) || index < 0 || index > 4) continue;
-      const photo = element("img", "", "admin-photo");
-      photo.alt = `รูปแปลง ${index + 1}`;
-      photo.loading = "lazy";
-      photos.append(photo);
-      try {
-        const blob = await API.getParcelImage(parcel.id, index);
-        const url = root.URL.createObjectURL(blob);
-        state.objectUrls.push(url);
-        photo.src = url;
-      } catch {
-        photo.alt = `โหลดรูปที่ ${index + 1} ไม่สำเร็จ`;
-      }
+      if (!photos.isConnected || !$("#parcel-dialog").open) break;
+      await loadPhoto(photos, () => API.getParcelImage(parcel.id, index), `รูปแปลง ${index + 1}`, state.objectUrls);
     }
   }
 
@@ -569,8 +607,7 @@
         const changed = response.parcel || parcel;
       const mirrorPending = Boolean(response.mirrorPending || response.sheetPending);
       setNotice($("#admin-notice"), mirrorPending ? "บันทึกแล้ว แต่การซิงก์ข้อมูลยังไม่สำเร็จ" : "บันทึกการแก้ไขแล้ว", mirrorPending ? "error" : "success");
-        state.loaded.delete("parcels");
-        await loadParcels(true);
+        await refreshAfterParcelMutation();
         const refreshed = await API.getParcel(parcel.id);
         renderParcelDetails(refreshed.parcel || changed, body);
       } catch (error) {
@@ -678,8 +715,7 @@
       await API.deleteParcel(parcel.id, result.value);
       parcelDialog.close();
       setNotice($("#admin-notice"), "ลบแปลงแล้ว และเริ่มเก็บไว้ในถังขยะ 30 วัน", "success");
-      state.loaded.delete("parcels");
-      await loadParcels(true);
+      await refreshAfterParcelMutation();
     } catch (error) {
       if (reopenParcelDialog) await openParcel(parcel.id);
       setNotice($("#admin-notice"), error.message || "ลบแปลงไม่สำเร็จ", "error");
@@ -842,7 +878,7 @@
     } catch (error) { setNotice($("#admin-notice"), error.message || "ซิงก์ Sheet ไม่สำเร็จ", "error"); }
   }
 
-  async function makeTrashPhotoRow(photo) {
+  async function appendTrashPhotoRow(photo, parent) {
     const row = element("article", "", "admin-row");
     const main = element("div", "", "admin-row-main");
     const code = photo.parcelCode || "แปลง";
@@ -850,23 +886,12 @@
     const remaining = Number.isFinite(Number(photo.daysLeft)) ? Math.max(0, Number(photo.daysLeft)) : daysForEntry(photo, ["holdUntil", "expiresAt"]);
     main.append(element("p", `นำรูปออกเมื่อ ${thaiDateTime(photo.deletedAt)} · เหลือ ${remaining} วัน`, "admin-row-meta"));
     if (photo.canRestore === false) main.append(element("span", "รูปหมดช่วงกู้คืนหรือกำลังลบถาวร", "admin-badge is-warning"));
-    const preview = element("img", "", "admin-photo");
-    preview.alt = `ภาพที่นำออกจากแปลง ${code}`;
-    preview.loading = "lazy";
-    main.append(preview);
     const key = photo.key || photo.photoKey;
-    if (key) {
-      try {
-        const blob = await API.getTrashPhoto(key);
-        const url = root.URL.createObjectURL(blob);
-        state.trashUrls.push(url);
-        preview.src = url;
-      } catch { preview.alt = "โหลดภาพที่นำออกไม่สำเร็จ"; }
-    }
     const actions = element("div", "", "admin-row-actions");
     if (key && photo.canRestore !== false) actions.append(actionButton("กู้คืนรูป", () => confirmRestorePhoto(photo), "panel-button secondary", "undo"));
     row.append(main, actions);
-    return row;
+    parent.append(row);
+    if (key) await loadPhoto(main, () => API.getTrashPhoto(key), `ภาพที่นำออกจากแปลง ${code}`, state.trashUrls);
   }
 
   async function confirmRestorePhoto(photo) {
@@ -910,7 +935,7 @@
       });
       const photos = Array.isArray(response.photos) ? response.photos : [];
       parcels.forEach((parcel) => parcelsList.append(makeTrashParcelRow(parcel)));
-      for (const photo of photos) photosList.append(await makeTrashPhotoRow(photo));
+      for (const photo of photos) await appendTrashPhotoRow(photo, photosList);
       parcelEmpty.hidden = parcelsList.childElementCount > 0;
       photoEmpty.hidden = photosList.childElementCount > 0;
     } catch (error) { setNotice($("#admin-notice"), error.message || "โหลดถังขยะไม่สำเร็จ", "error"); }
@@ -950,7 +975,8 @@
     const remaining = Number.isFinite(Number(invite.daysLeft))
       ? Math.max(0, Number(invite.daysLeft))
       : daysForEntry(invite, ["expiresAt"]);
-    main.append(element("p", `หมดอายุ ${thaiDateTime(invite.expiresAt)} · เหลือ ${remaining} วัน`, "admin-row-meta"));
+    const expiry = invite.expiresAt === null ? "ไม่หมดอายุ" : `หมดอายุ ${thaiDateTime(invite.expiresAt)} · เหลือ ${remaining} วัน`;
+    main.append(element("p", expiry, "admin-row-meta"));
     const actions = element("div", "", "admin-row-actions");
     const hash = invite.codeHash || invite.hash || invite.id;
     if (hash) actions.append(actionButton("ยกเลิกคำเชิญ", () => revokeInvite(hash), "panel-button secondary", "close"));
@@ -1120,7 +1146,8 @@
       customClass: { popup: "admin-alert-popup", confirmButton: "panel-button" },
       didOpen: (popup) => {
         $("#admin-invite-code", popup).textContent = code;
-        $("#admin-invite-expiry", popup).textContent = `หมดอายุ ${thaiDateTime(result.expiresAt)}`;
+        $("#admin-invite-expiry", popup).textContent = result.expiresAt === null
+          ? "ไม่หมดอายุ" : `หมดอายุ ${thaiDateTime(result.expiresAt)}`;
         const copy = $("#admin-invite-copy", popup);
         copy.addEventListener("click", async () => {
           try {
@@ -1145,7 +1172,20 @@
     const button = $("#invite-create");
     button.disabled = true;
     try {
-      const response = await API.createInvite();
+      const choice = await root.Swal.fire({
+        title: "ระยะเวลาคำเชิญ",
+        input: "select",
+        inputLabel: "เลือกวันหมดอายุ",
+        inputOptions: { 1: "1 วัน", 7: "7 วัน", 15: "15 วัน", 30: "30 วัน", permanent: "ไม่หมดอายุ" },
+        inputValue: "7",
+        showCancelButton: true,
+        confirmButtonText: "สร้างคำเชิญ",
+        cancelButtonText: "ยกเลิก",
+        buttonsStyling: false,
+        customClass: { popup: "admin-alert-popup", confirmButton: "panel-button", cancelButton: "panel-button secondary" },
+      });
+      if (!choice.isConfirmed) return;
+      const response = await API.createInvite(choice.value === "permanent" ? null : Number(choice.value));
       showInviteCode(response);
       await loadAdmins();
     } catch (error) { setNotice($("#admin-notice"), error.message || "สร้างคำเชิญไม่สำเร็จ", "error"); }
@@ -1171,7 +1211,7 @@
   }
 
   function initNavigationIcons() {
-    const icons = { parcels: "parcels", log: "chart", trash: "trash", admins: "info", status: "check" };
+    const icons = { parcels: "parcels", users: "user", log: "chart", trash: "trash", admins: "info", status: "check" };
     $$('[data-section]').forEach((button) => {
       const slot = $(".admin-nav-icon", button);
       const glyph = root.MapUiIcons?.create(icons[button.dataset.section]);
@@ -1180,13 +1220,37 @@
   }
 
   function bindEvents() {
+    state.overview = root.AdminOverview.create({
+      api: API, onSelect: (id) => highlightParcelRow(id, true),
+      onDetails: openParcel, onSummary: renderTambonOptions,
+      onError: (error) => setNotice($("#admin-notice"), error.message || "โหลดข้อมูลแปลงไม่สำเร็จ", "error"),
+    });
+    state.users = root.AdminUsers.create({ api: API, openParcel, thaiDateTime, detailRow, cropLabel });
     bindNavigation();
     $("#claim-form").addEventListener("submit", submitClaim);
-    $("#parcel-filter-form").addEventListener("submit", (event) => { event.preventDefault(); loadParcels(true); });
+    const parcelForm = $("#parcel-filter-form");
+    const clear = $("#parcel-search-clear");
+    const clearIcon = root.MapUiIcons?.create("close");
+    if (clearIcon) clear.append(clearIcon);
+    const refresh = root.AdminOverview.createDebounce(() => loadParcels(true));
+    parcelForm.elements.q.addEventListener("input", () => {
+      clear.hidden = !parcelForm.elements.q.value;
+      state.parcelRequest?.abort();
+      state.overview.cancel();
+      refresh();
+    });
+    parcelForm.addEventListener("submit", (event) => { event.preventDefault(); refresh.now(); });
+    parcelForm.elements.tambon.addEventListener("change", () => refresh.now());
+    parcelForm.elements.crop.addEventListener("change", () => refresh.now());
+    clear.addEventListener("click", () => {
+      parcelForm.elements.q.value = "";
+      clear.hidden = true;
+      parcelForm.elements.q.focus();
+      refresh.now();
+    });
     $("#log-filter-form").addEventListener("submit", (event) => { event.preventDefault(); loadLog(true); });
     $("#parcel-more").addEventListener("click", () => loadParcels(false));
     $("#log-more").addEventListener("click", () => loadLog(false));
-    $$('[data-parcel-view]').forEach((button) => button.addEventListener("click", () => setParcelView(button.dataset.parcelView)));
     $("#invite-create").addEventListener("click", createInvite);
     $("[data-close-dialog]").addEventListener("click", () => $("#parcel-dialog").close());
     $("#parcel-dialog").addEventListener("close", () => clearObjectUrls());

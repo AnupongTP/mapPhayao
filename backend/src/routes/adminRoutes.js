@@ -45,6 +45,8 @@ function createAdminRoutes({ database, googleIntegration, requireLineAuth, lineT
 
   router.get("/parcels", asyncRoute(controller.listParcels));
   router.get("/parcels/outlines", asyncRoute(controller.listOutlines));
+  router.get("/parcels/overview", asyncRoute(controller.getOverview));
+  router.get("/parcels/points", asyncRoute(controller.listPoints));
   router.get("/parcels/:id/images/:index/content", asyncRoute(controller.getParcelImage));
   router.get("/parcels/:id", asyncRoute(controller.getParcel));
   router.patch("/parcels/:id/owner-contact", asyncRoute(controller.updateOwnerContact));
@@ -52,6 +54,9 @@ function createAdminRoutes({ database, googleIntegration, requireLineAuth, lineT
   router.delete("/parcels/:id", asyncRoute(controller.deleteParcel));
 
   router.get("/status", asyncRoute(controller.getStatus));
+  router.get("/users", asyncRoute(controller.listUsers));
+  router.get("/users/:id", asyncRoute(controller.getUser));
+  router.patch("/users/:id", asyncRoute(controller.updateUser));
   router.post("/status/jobs/:id/retry", asyncRoute(controller.retryStatusJob));
 
   router.get("/log", asyncRoute(controller.listLog));

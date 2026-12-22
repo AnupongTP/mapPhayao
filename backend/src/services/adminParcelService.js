@@ -76,13 +76,16 @@ function mapOwnerContact(row, prefix = "") {
   };
 }
 
-async function listParcels(database = db, options = {}, google = null) {
+const TAMBON_JOIN = `LEFT JOIN LATERAL (
+  SELECT t.sdist_code AS code, t.tambon AS name
+  FROM gis.tambon AS t
+  WHERE t.sdist_code IS NOT NULL AND ST_Covers(t.geom, ST_PointOnSurface(p.geom))
+  ORDER BY t.sdist_code, t.id LIMIT 1
+) AS tambon ON TRUE`;
+
+function parcelFilters(options, params = [], conditions = []) {
   const q = typeof options.q === "string" ? options.q.trim().slice(0, 120) : "";
   const crop = typeof options.crop === "string" ? options.crop.trim().slice(0, 100) : "";
-  const cursor = parseCursor(options.cursor);
-  const limit = boundedLimit(options.limit);
-  const conditions = [];
-  const params = [];
   if (q) {
     params.push(`%${q}%`);
     conditions.push(`(
@@ -95,6 +98,22 @@ async function listParcels(database = db, options = {}, google = null) {
     params.push(crop);
     conditions.push(`p.crop_type = $${params.length}`);
   }
+  const tambon = typeof options.tambon === "string" ? options.tambon.trim().slice(0, 100) : "";
+  if (tambon) {
+    params.push(tambon);
+    conditions.push(`COALESCE(tambon.code, 'none') = $${params.length}`);
+  }
+  return { params, conditions, tambon };
+}
+
+function whereClause(conditions) {
+  return conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+}
+
+async function listParcels(database = db, options = {}, google = null) {
+  const cursor = parseCursor(options.cursor);
+  const limit = boundedLimit(options.limit);
+  const { params, conditions, tambon } = parcelFilters(options);
   if (cursor) {
     params.push(cursor.updatedAt, cursor.id);
     conditions.push(`(p.updated_at, p.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`);
@@ -115,7 +134,8 @@ async function listParcels(database = db, options = {}, google = null) {
       u.last_name AS owner_last_name
     FROM app.parcels AS p
     JOIN app.users AS u ON u.id = p.owner_user_id
-    ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""}
+    ${tambon ? TAMBON_JOIN : ""}
+    ${whereClause(conditions)}
     ORDER BY p.updated_at DESC, p.id DESC
     LIMIT $${params.length};
   `, params);
@@ -314,16 +334,81 @@ function parseBounds(bbox) {
   return values;
 }
 
-async function listOutlines(database = db, bbox) {
+async function getOverview(database = db, options = {}) {
+  const rawDays = options.days ?? 7;
+  if (![7, 14, 30, "7", "14", "30"].includes(rawDays)) {
+    throw createHttpError(400, "ช่วงวันไม่ถูกต้อง");
+  }
+  const { params, conditions, tambon } = parcelFilters(options);
+  const optionsConditions = tambon ? conditions.slice(0, -1) : conditions;
+  params.push(Number(rawDays));
+  const daysParam = `$${params.length}::integer`;
+  const selectedTambon = tambon ? `WHERE code = $${params.length - 1}` : "";
+  const result = await database.query(`
+    WITH clock AS (SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date AS today),
+    classified AS (
+      SELECT p.crop_type AS crop, (p.created_at AT TIME ZONE 'Asia/Bangkok')::date AS day,
+        COALESCE(tambon.code, 'none') AS code, COALESCE(tambon.name, 'ไม่ระบุตำบล') AS name
+      FROM app.parcels AS p
+      JOIN app.users AS u ON u.id = p.owner_user_id
+      ${TAMBON_JOIN}
+      ${whereClause(optionsConditions)}
+    ), filtered AS (SELECT crop, day FROM classified ${selectedTambon}),
+    crop_counts AS (SELECT crop, count(*) AS count FROM filtered GROUP BY crop),
+    tambon_counts AS (SELECT code, min(name) AS name, count(*) AS count FROM classified GROUP BY code),
+    day_counts AS (SELECT day, count(*) AS count FROM filtered GROUP BY day),
+    calendar AS (
+      SELECT clock.today - offset_days AS day
+      FROM clock CROSS JOIN generate_series(0, ${daysParam} - 1) AS series(offset_days)
+    )
+    SELECT json_build_object(
+      'total', (SELECT count(*) FROM filtered),
+      'today', COALESCE((SELECT count FROM day_counts WHERE day = clock.today), 0),
+      'yesterday', COALESCE((SELECT count FROM day_counts WHERE day = clock.today - 1), 0),
+      'crops', COALESCE((SELECT json_agg(crop_counts ORDER BY crop) FROM crop_counts), '[]'::json),
+      'daily', (SELECT json_agg(json_build_object('date', to_char(calendar.day, 'YYYY-MM-DD'),
+        'count', COALESCE(day_counts.count, 0)) ORDER BY calendar.day)
+        FROM calendar LEFT JOIN day_counts USING (day)),
+      'tambons', COALESCE((SELECT json_agg(tambon_counts ORDER BY name, code) FROM tambon_counts), '[]'::json)
+    ) AS summary FROM clock;
+  `, params);
+  return result.rows[0].summary;
+}
+
+async function listPoints(database = db, options = {}) {
+  const { params, conditions } = parcelFilters(options);
+  const result = await database.query(`
+    SELECT p.id, p.parcel_code, p.parcel_name, p.crop_type,
+      ST_Y(ST_Transform(ST_PointOnSurface(p.geom), 4326)) AS lat,
+      ST_X(ST_Transform(ST_PointOnSurface(p.geom), 4326)) AS lng,
+      COALESCE(tambon.code, 'none') AS tambon_code
+    FROM app.parcels AS p
+    JOIN app.users AS u ON u.id = p.owner_user_id
+    ${TAMBON_JOIN}
+    ${whereClause(conditions)}
+    ORDER BY p.id;
+  `, params);
+  return { parcels: result.rows.map((row) => ({
+    id: row.id, parcelCode: row.parcel_code, parcelName: row.parcel_name,
+    cropType: row.crop_type, lat: row.lat, lng: row.lng, tambonCode: row.tambon_code,
+  })) };
+}
+
+async function listOutlines(database = db, bbox, options = {}) {
   const bounds = parseBounds(bbox);
+  const { params, conditions, tambon } = parcelFilters(options, bounds, [
+    "ST_Intersects(p.geom, ST_Transform(ST_MakeEnvelope($1, $2, $3, $4, 4326), 32647))",
+  ]);
   const result = await database.query(`
     SELECT p.id, p.parcel_code, p.parcel_name, p.crop_type,
       ST_AsGeoJSON(ST_Transform(p.geom, 4326))::json AS geometry
     FROM app.parcels AS p
-    WHERE ST_Intersects(p.geom, ST_Transform(ST_MakeEnvelope($1, $2, $3, $4, 4326), 32647))
+    JOIN app.users AS u ON u.id = p.owner_user_id
+    ${tambon ? TAMBON_JOIN : ""}
+    ${whereClause(conditions)}
     ORDER BY p.id
     LIMIT 501;
-  `, bounds);
+  `, params);
   return {
     type: "FeatureCollection",
     features: result.rows.slice(0, 500).map((row) => ({
@@ -539,6 +624,8 @@ async function getParcelImageForAdmin(parcelId, imageIndex, google, database = d
 
 module.exports = {
   listParcels,
+  getOverview,
+  listPoints,
   getParcel,
   listOutlines,
   updateParcelAsAdmin,

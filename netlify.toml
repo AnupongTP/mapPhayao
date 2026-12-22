@@ -2,3 +2,9 @@
   base = "."
   command = "npm run build"
   publish = "frontend"
+
+[[redirects]]
+  from = "/dashboard.html"
+  to = "/admin.html"
+  status = 301
+  force = true

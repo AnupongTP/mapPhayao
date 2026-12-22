@@ -10,15 +10,19 @@
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
     <link rel="stylesheet" href="vendor/sweetalert2/sweetalert2.min.css?v=11.26.25" />
     <link rel="stylesheet" href="css/ui.generated.css?v=20261217-icon-set-f" />
-    <link rel="stylesheet" href="css/admin.css?v=20261220-admin-status-contact" />
+    <link rel="stylesheet" href="css/admin.css?v=20261222-admin-polish" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
     <script src="js/config.js?v=20261014-flood-raster-popup-flag" defer></script>
-    <script src="js/ui-icons.js?v=20261217-icon-set-f" defer></script>
+    <script src="js/ui-icons.js?v=20261222-admin-polish" defer></script>
     <script src="vendor/sweetalert2/sweetalert2.min.js?v=11.26.25" defer></script>
     <script src="liff/admin-liff-config.js?v=20261222-admin-liff-host" defer></script>
-    <script src="js/admin-api.js?v=20261220-admin-status-contact" defer></script>
-    <script src="js/admin-app.js?v=20261220-admin-status-labels" defer></script>
+    <script src="vendor/leaflet-markercluster/leaflet.markercluster.js" defer></script>
+    <script src="vendor/chartjs/chart.umd.min.js" defer></script>
+    <script src="js/admin-api.js?v=20261222-admin-round2" defer></script>
+    <script src="js/admin-overview.js?v=20261222-admin-polish" defer></script>
+    <script src="js/admin-users.js?v=20261222-admin-polish" defer></script>
+    <script src="js/admin-app.js?v=20261222-admin-polish" defer></script>
   </head>
   <body class="admin-page">
     <div class="admin-frame">
@@ -36,7 +40,6 @@
       <main class="admin-main">
         <section class="admin-auth" id="admin-auth" aria-labelledby="auth-title" hidden>
           <div class="admin-auth-content">
-            <p class="admin-eyebrow">FarmTech</p>
             <h2 id="auth-title">เข้าสู่ระบบผู้ดูแล</h2>
             <p class="admin-muted" id="auth-description">กำลังตรวจสอบการเข้าสู่ระบบ</p>
             <div class="admin-notice" id="auth-notice" role="status" aria-live="polite" hidden></div>
@@ -57,6 +60,9 @@
             <button class="admin-nav-button is-active" type="button" data-section="parcels" aria-current="page">
               <span class="admin-nav-icon" aria-hidden="true"></span><span>แปลงทั้งหมด</span>
             </button>
+            <button class="admin-nav-button" type="button" data-section="users">
+              <span class="admin-nav-icon" aria-hidden="true"></span><span>ผู้ใช้</span>
+            </button>
             <button class="admin-nav-button" type="button" data-section="log">
               <span class="admin-nav-icon" aria-hidden="true"></span><span>Log</span>
             </button>
@@ -76,31 +82,41 @@
 
             <section class="admin-section" id="section-parcels" data-section-panel="parcels" aria-labelledby="parcels-title">
               <div class="admin-section-heading">
-                <div><p class="admin-eyebrow">FarmTech</p><h2 id="parcels-title">แปลงทั้งหมด</h2></div>
-                <div class="admin-view-toggle" role="group" aria-label="รูปแบบการแสดงแปลง">
-                  <button class="admin-view-button is-active" type="button" data-parcel-view="list" aria-pressed="true">รายการ</button>
-                  <button class="admin-view-button" type="button" data-parcel-view="map" aria-pressed="false">แผนที่</button>
-                </div>
+                <h2 id="parcels-title">แปลงทั้งหมด</h2>
+              </div>
+              <div id="overview-kpis" class="admin-kpis" aria-label="สรุปแปลง">
+                <div class="admin-kpi"><h3>ทั้งหมด</h3><strong id="overview-total">—</strong></div>
+                <div class="admin-kpi"><h3>บันทึกวันนี้</h3><strong id="overview-today">—</strong></div>
+                <div class="admin-kpi"><h3>เทียบเมื่อวาน</h3><strong id="overview-compare">—</strong></div>
+                <div class="admin-kpi admin-kpi-crops"><h3>สัดส่วนพืช</h3><div class="admin-kpi-crop-content"><div class="admin-kpi-chart"><canvas id="overview-crops" aria-label="กราฟสัดส่วนพืช" role="img"></canvas></div><div id="overview-crop-summary" class="admin-help"></div></div></div>
+                <div class="admin-kpi admin-kpi-daily"><div class="admin-kpi-heading"><h3>รายวัน</h3><select id="overview-days" aria-label="ช่วงวัน"><option value="7">7 วัน</option><option value="14">14 วัน</option><option value="30">30 วัน</option></select></div><div class="admin-kpi-chart-scroll"><div class="admin-daily-plot"><div class="admin-kpi-chart"><canvas id="overview-daily" aria-label="กราฟจำนวนแปลงรายวัน" role="img"></canvas></div><div id="overview-daily-dates" aria-hidden="true"></div></div></div></div>
               </div>
               <form class="admin-filters" id="parcel-filter-form">
-                <label class="admin-field admin-search-field"><span>ค้นหา</span><input name="q" type="search" placeholder="รหัสแปลง ชื่อแปลง หรือชื่อเจ้าของ" /></label>
+                <div class="admin-search-field admin-search-with-clear">
+                  <label class="admin-field"><span>ค้นหา</span><input name="q" type="search" placeholder="รหัสแปลง ชื่อแปลง หรือชื่อเจ้าของ" /></label>
+                  <button id="parcel-search-clear" class="admin-search-clear" type="button" aria-label="ล้างคำค้น" hidden></button>
+                </div>
+                <label class="admin-field"><span>ตำบล</span>
+                  <select name="tambon"><option value="">ทุกตำบล</option></select>
+                </label>
                 <label class="admin-field"><span>ชนิดพืช</span>
                   <select name="crop"><option value="">ทุกชนิด</option><option value="rice">ข้าว</option><option value="maize">ข้าวโพด</option></select>
                 </label>
-                <button class="panel-button secondary" type="submit">ค้นหา</button>
               </form>
-              <div class="admin-loading" id="parcels-loading" hidden>กำลังโหลดแปลง…</div>
-              <div class="admin-empty" id="parcels-empty" hidden>ไม่พบแปลงตามรายการค้นหา</div>
-              <div class="admin-list" id="parcel-list" aria-live="polite"></div>
-              <div class="admin-map-wrap" id="parcel-map-wrap" hidden>
-                <div id="admin-map" role="region" aria-label="แผนที่แปลง"></div>
-                <p class="admin-help">เลือกขอบเขตแปลงบนแผนที่เพื่อดูข้อมูล</p>
+              <div class="admin-parcel-split">
+                <div class="admin-map-wrap" id="parcel-map-wrap"><div id="admin-map" role="region" aria-label="แผนที่แปลง"></div></div>
+                <section class="admin-parcel-results" aria-label="รายการแปลง">
+                  <div class="admin-loading" id="parcels-loading" hidden>กำลังโหลดแปลง…</div>
+                  <div class="admin-empty" id="parcels-empty" hidden>ไม่พบแปลงตามรายการค้นหา</div>
+                  <div class="admin-list" id="parcel-list" aria-live="polite"></div>
+                  <button class="panel-button secondary admin-more-button" id="parcel-more" type="button" hidden>โหลดรายการเพิ่ม</button>
+                </section>
               </div>
-              <button class="panel-button secondary admin-more-button" id="parcel-more" type="button" hidden>โหลดรายการเพิ่ม</button>
             </section>
+            <section class="admin-section" id="section-users" data-section-panel="users" aria-label="ผู้ใช้" hidden></section>
 
             <section class="admin-section" id="section-log" data-section-panel="log" aria-labelledby="log-title" hidden>
-              <div class="admin-section-heading"><div><p class="admin-eyebrow">ประวัติ</p><h2 id="log-title">Log</h2></div></div>
+              <div class="admin-section-heading"><h2 id="log-title">Log</h2></div>
               <form class="admin-filters" id="log-filter-form">
                 <label class="admin-field"><span>การทำรายการ</span>
                   <select name="action"><option value="">ทั้งหมด</option>
@@ -110,7 +126,7 @@
                     <option value="parcel.photos_remove">นำรูปออก</option><option value="photo.restore">กู้คืนรูป</option>
                     <option value="admin.claim">เปิดสิทธิ์ผู้ดูแล</option><option value="admin.invite_create">สร้างคำเชิญ</option>
                     <option value="admin.invite_revoke">ยกเลิกคำเชิญ</option><option value="admin.remove">นำผู้ดูแลออก</option>
-                    <option value="job.retry">ลองใหม่</option><option value="user.update">แก้ไขข้อมูลเจ้าของ</option>
+                    <option value="job.retry">ลองใหม่</option><option value="user.update">แก้ไขข้อมูลผู้ใช้</option>
                   </select>
                 </label>
                 <label class="admin-field"><span>ผู้ทำรายการ</span><select name="actorKind"><option value="">ทุกคน</option><option value="farmer">ผู้ใช้</option><option value="admin">ผู้ดูแล</option><option value="system">ระบบ</option></select></label>
@@ -124,7 +140,7 @@
             </section>
 
             <section class="admin-section" id="section-trash" data-section-panel="trash" aria-labelledby="trash-title" hidden>
-              <div class="admin-section-heading"><div><p class="admin-eyebrow">กู้คืนได้ตามระยะเวลาที่กำหนด</p><h2 id="trash-title">ถังขยะ</h2></div></div>
+              <div class="admin-section-heading"><div><h2 id="trash-title">ถังขยะ</h2><p class="admin-help">กู้คืนได้ภายใน 30 วัน</p></div></div>
               <div class="admin-loading" id="trash-loading" hidden>กำลังโหลดถังขยะ…</div>
               <div class="admin-empty" id="trash-empty" hidden>ไม่มีรายการในถังขยะ</div>
               <h3 class="admin-subheading">แปลงที่ลบแล้ว</h3>
@@ -134,7 +150,7 @@
             </section>
 
             <section class="admin-section" id="section-admins" data-section-panel="admins" aria-labelledby="admins-title" hidden>
-              <div class="admin-section-heading"><div><p class="admin-eyebrow">สิทธิ์การเข้าถึง</p><h2 id="admins-title">ผู้ดูแลระบบ</h2></div>
+              <div class="admin-section-heading"><h2 id="admins-title">ผู้ดูแลระบบ</h2>
                 <button class="panel-button" id="invite-create" type="button">สร้างคำเชิญ</button>
               </div>
               <h3 class="admin-subheading">รายชื่อผู้ดูแล</h3>
@@ -145,7 +161,7 @@
             </section>
 
             <section class="admin-section" id="section-status" data-section-panel="status" aria-labelledby="status-title" hidden>
-              <div class="admin-section-heading"><div><p class="admin-eyebrow">งานลบเบื้องหลัง</p><h2 id="status-title">สถานะระบบ</h2></div></div>
+              <div class="admin-section-heading"><h2 id="status-title">สถานะระบบ</h2></div>
               <dl class="admin-status-counts" id="admin-status-counts" aria-label="สรุปสถานะคิวลบ">
                 <div class="admin-status-count"><dt>กำลังพัก</dt><dd data-status-count="held">—</dd></div>
                 <div class="admin-status-count"><dt>รอทำ</dt><dd data-status-count="due">—</dd></div>
@@ -163,6 +179,7 @@
 
       <nav class="admin-mobile-nav" id="admin-mobile-nav" aria-label="เมนูผู้ดูแลระบบ" hidden>
         <button class="admin-nav-button is-active" type="button" data-section="parcels" aria-current="page"><span class="admin-nav-icon" aria-hidden="true"></span><span>แปลง</span></button>
+        <button class="admin-nav-button" type="button" data-section="users"><span class="admin-nav-icon" aria-hidden="true"></span><span>ผู้ใช้</span></button>
         <button class="admin-nav-button" type="button" data-section="log"><span class="admin-nav-icon" aria-hidden="true"></span><span>Log</span></button>
         <button class="admin-nav-button" type="button" data-section="trash"><span class="admin-nav-icon" aria-hidden="true"></span><span>ถังขยะ</span></button>
         <button class="admin-nav-button" type="button" data-section="admins"><span class="admin-nav-icon" aria-hidden="true"></span><span>ผู้ดูแล</span></button>
