@@ -91,7 +91,8 @@ function parcelFilters(options, params = [], conditions = []) {
     conditions.push(`(
       p.parcel_code ILIKE $${params.length} OR p.parcel_name ILIKE $${params.length} OR
       u.first_name ILIKE $${params.length} OR u.last_name ILIKE $${params.length} OR
-      u.display_name ILIKE $${params.length} OR concat_ws(' ', u.first_name, u.last_name) ILIKE $${params.length}
+      u.display_name ILIKE $${params.length} OR concat_ws(' ', u.first_name, u.last_name) ILIKE $${params.length} OR
+      concat_ws(' ', p.landowner_first_name, p.landowner_last_name) ILIKE $${params.length}
     )`);
   }
   if (crop) {
