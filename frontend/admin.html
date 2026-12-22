@@ -10,7 +10,7 @@
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
     <link rel="stylesheet" href="vendor/sweetalert2/sweetalert2.min.css?v=11.26.25" />
     <link rel="stylesheet" href="css/ui.generated.css?v=20261217-icon-set-f" />
-    <link rel="stylesheet" href="css/admin.css?v=20261222-admin-polish" />
+    <link rel="stylesheet" href="css/admin.css?v=20261222-admin-photo-viewer" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
     <script src="js/config.js?v=20261014-flood-raster-popup-flag" defer></script>
@@ -22,7 +22,7 @@
     <script src="js/admin-api.js?v=20261222-admin-round2" defer></script>
     <script src="js/admin-overview.js?v=20261222-admin-polish" defer></script>
     <script src="js/admin-users.js?v=20261222-admin-polish" defer></script>
-    <script src="js/admin-app.js?v=20261222-admin-polish" defer></script>
+    <script src="js/admin-app.js?v=20261222-admin-photo-viewer" defer></script>
   </head>
   <body class="admin-page">
     <div class="admin-frame">
@@ -43,6 +43,7 @@
             <h2 id="auth-title">เข้าสู่ระบบผู้ดูแล</h2>
             <p class="admin-muted" id="auth-description">กำลังตรวจสอบการเข้าสู่ระบบ</p>
             <div class="admin-notice" id="auth-notice" role="status" aria-live="polite" hidden></div>
+            <button class="panel-button admin-wide-button" id="auth-retry" type="button" hidden>เข้าสู่ระบบอีกครั้ง</button>
             <form id="claim-form" class="admin-claim-form" hidden>
               <label class="admin-field">
                 <span>รหัสเชิญ</span>
@@ -192,6 +193,11 @@
         <header class="admin-dialog-header"><h2 id="parcel-dialog-title">รายละเอียดแปลง</h2><button class="admin-dialog-close" type="button" data-close-dialog aria-label="ปิด">×</button></header>
         <div class="admin-dialog-body" id="parcel-dialog-body"></div>
       </div>
+    </dialog>
+
+    <dialog class="admin-photo-viewer" id="photo-viewer" aria-label="ภาพเต็ม">
+      <button class="admin-dialog-close" type="button" aria-label="ปิดภาพเต็ม">×</button>
+      <img id="photo-viewer-image" alt="" hidden />
     </dialog>
   </body>
 </html>

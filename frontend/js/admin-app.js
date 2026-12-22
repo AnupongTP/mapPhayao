@@ -137,11 +137,12 @@
     target.hidden = !message;
   }
 
-  function showAuth(message, tone = "") {
+  function showAuth(message, tone = "", retry = false) {
     $("#admin-auth").hidden = false;
     $("#admin-shell").hidden = true;
     $("#admin-mobile-nav").hidden = true;
     setNotice($("#auth-notice"), message, tone);
+    $("#auth-retry").hidden = !retry;
   }
 
   const { cropLabel } = root.AdminOverview;
@@ -215,21 +216,28 @@
     }
   }
 
+  // LIFF keeps an expired ID token while its access token is still valid, so
+  // clear it first in an external browser or login returns the same token.
+  function loginAgain() {
+    if (!state.liff?.login) throw new Error("LIFF is unavailable");
+    if (!state.liff.isInClient?.() && state.liff.isLoggedIn?.()) state.liff.logout();
+    state.liff.login({ redirectUri: `${root.location.origin}${root.location.pathname}` });
+  }
+
   function handleUnauthorized() {
     let attemptedInSession = false;
     try { attemptedInSession = root.sessionStorage.getItem("admin-reauth-attempted") === "1"; } catch { /* Storage may be unavailable in an embedded browser. */ }
     if (state.reauthStarted || attemptedInSession) {
-      showAuth("กรุณาเข้าสู่ระบบอีกครั้ง");
+      showAuth("กรุณาเข้าสู่ระบบอีกครั้ง", "error", true);
       return;
     }
     state.reauthStarted = true;
     showAuth("เซสชันหมดอายุ กำลังเปิด LINE เพื่อเข้าสู่ระบบอีกครั้ง");
     try {
       try { root.sessionStorage.setItem("admin-reauth-attempted", "1"); } catch { /* Keep the in-memory one-attempt guard. */ }
-      if (state.liff?.login) state.liff.login({ redirectUri: root.location.href });
-      else showAuth("กรุณาเข้าสู่ระบบอีกครั้ง", "error");
+      loginAgain();
     } catch {
-      showAuth("กรุณาเข้าสู่ระบบอีกครั้ง", "error");
+      showAuth("กรุณาเข้าสู่ระบบอีกครั้ง", "error", true);
     }
   }
 
@@ -252,7 +260,9 @@
       $("#admin-identity").textContent = nameOf(me);
       await loadSection(state.section, true);
     } catch (error) {
-      showAuth(error?.status === 401 ? "กรุณาเข้าสู่ระบบอีกครั้ง" : error.message || "โหลดข้อมูลผู้ดูแลไม่สำเร็จ", "error");
+      // handleUnauthorized already shows the next step for a 401.
+      if (error?.status === 401) return;
+      showAuth(error.message || "โหลดข้อมูลผู้ดูแลไม่สำเร็จ", "error");
     }
   }
 
@@ -434,6 +444,14 @@
     target.splice(0).forEach((url) => { try { root.URL.revokeObjectURL(url); } catch { /* Ignore browser cleanup errors. */ } });
   }
 
+  function openPhotoViewer(url, alt) {
+    const image = $("#photo-viewer-image");
+    image.src = url;
+    image.alt = alt;
+    image.hidden = false;
+    $("#photo-viewer").showModal();
+  }
+
   async function loadPhoto(parent, fetchPhoto, alt, urls) {
     const placeholder = element("div", "", "admin-photo admin-photo-placeholder");
     placeholder.setAttribute("role", "status");
@@ -450,7 +468,12 @@
       const photo = element("img", "", "admin-photo");
       photo.alt = alt;
       photo.src = url;
-      placeholder.replaceWith(photo);
+      const open = element("button", "", "admin-photo-button");
+      open.type = "button";
+      open.setAttribute("aria-label", `ดูภาพเต็ม ${alt}`);
+      open.append(photo);
+      open.addEventListener("click", () => openPhotoViewer(url, alt));
+      placeholder.replaceWith(open);
     } catch {
       placeholder.setAttribute("aria-label", "โหลดรูปไม่สำเร็จ");
       placeholder.replaceChildren(element("span", "โหลดรูปไม่สำเร็จ"));
@@ -1254,6 +1277,15 @@
     $("#invite-create").addEventListener("click", createInvite);
     $("[data-close-dialog]").addEventListener("click", () => $("#parcel-dialog").close());
     $("#parcel-dialog").addEventListener("close", () => clearObjectUrls());
+    const viewer = $("#photo-viewer");
+    viewer.addEventListener("click", (event) => { if (event.target !== $("#photo-viewer-image")) viewer.close(); });
+    viewer.addEventListener("close", () => {
+      $("#photo-viewer-image").hidden = true;
+      $("#photo-viewer-image").removeAttribute("src");
+    });
+    $("#auth-retry").addEventListener("click", () => {
+      try { loginAgain(); } catch { showAuth("เชื่อมต่อ LINE ไม่สำเร็จ กรุณาลองใหม่", "error", true); }
+    });
   }
 
   async function boot() {
