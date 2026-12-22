@@ -147,6 +147,9 @@
     if (isParcelDrawingActive) {
       return "drawing";
     }
+    if (window.MapExploreMode?.isActive?.()) {
+      return "explore";
+    }
     return "normal";
   }
 
@@ -181,6 +184,7 @@
       window.MapUi.setLocationActionsEnabled(false);
       syncPointConfirmationState();
       syncLineSummaryButtonState();
+      window.MapExploreMode?.sync?.();
       return;
     }
 
@@ -188,6 +192,7 @@
     window.MapUi.setConfirmEnabled(isValidSelectedLocation());
     syncPointConfirmationState();
     syncLineSummaryButtonState();
+    window.MapExploreMode?.sync?.();
   }
 
   function isLiffModeEnabled() {
@@ -2629,6 +2634,11 @@
     initTemporaryParcels(map);
 
     map.on("click", handleMapClick);
+    window.MapExploreMode?.mount?.({
+      map,
+      canEnter: () => !isParcelInteractionLocked(),
+      onChange: () => syncLocationActionState(),
+    });
 
     window.appMap = map;
     scheduleFloodRecurrencePrefetch(map, overlayLayers);

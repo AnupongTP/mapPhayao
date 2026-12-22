@@ -121,6 +121,15 @@
     return getJson(`/location-report?${params.toString()}`, options);
   }
 
+  function getExploreNearby(lat, lng, options) {
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lng: String(lng),
+    });
+
+    return getJson(`/explore/nearby?${params.toString()}`, options);
+  }
+
   function getFloodRecurrenceLayer(bbox, zoom, options) {
     const params = new URLSearchParams({
       bbox: String(bbox),
@@ -352,6 +361,7 @@
     createParcelPatchBody,
     getRiceSuitabilityAtPoint,
     getLocationReport,
+    getExploreNearby,
     getFloodRecurrenceLayer,
     getFloodRecurrenceGeneration,
     getFloodRecurrenceAtPoint,

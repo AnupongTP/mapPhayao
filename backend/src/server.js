@@ -12,6 +12,7 @@ const pgConnectRoutes = require("./routes/pgConnectRoutes");
 const parcelRoutes = require("./routes/parcelRoutes");
 const riceSuitabilityRoutes = require("./routes/riceSuitabilityRoutes");
 const locationReportRoutes = require("./routes/locationReportRoutes");
+const exploreRoutes = require("./routes/exploreRoutes");
 const areaAnalysisRoutes = require("./routes/areaAnalysisRoutes");
 const lineRoutes = require("./routes/lineRoutes");
 const hazardLayerRoutes = require("./routes/hazardLayerRoutes");
@@ -65,6 +66,7 @@ app.use("/api/health", healthRoutes);
 app.use("/api/pgconnect", pgConnectRoutes);
 app.use("/api/rice-suitability", riceSuitabilityRoutes);
 app.use("/api/location-report", locationReportRoutes);
+app.use("/api/explore", exploreRoutes);
 app.use("/api/area-analysis", areaAnalysisRoutes);
 const activeParcelRoutes = dependencies.lineTokenService || dependencies.googleIntegration
   ? parcelRoutes.createParcelRoutes({
