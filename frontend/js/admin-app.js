@@ -509,9 +509,11 @@
       return;
     }
     if (signal.aborted) return;
+    // Parcels saved before the owner fields existed have no parcel owner; show whose account it is instead.
+    const landowner = [parcel.landownerFirstName, parcel.landownerLastName].filter(Boolean).join(" ");
     const facts = element("dl", "", "admin-map-popup-facts");
     [
-      ["เจ้าของ", nameOf(parcel.owner)],
+      landowner ? ["เจ้าของแปลง", landowner] : ["เจ้าของบัญชี", nameOf(parcel.owner)],
       ["พืช", [cropLabel(parcel.cropType), parcel.riceVariety].filter(Boolean).join(" · ")],
       ["พื้นที่", parcel.areaRai == null ? "—" : `${parcel.areaRai} ไร่`],
       ["วันปลูก", formatAdminDate(parcel.plantingDate)],
