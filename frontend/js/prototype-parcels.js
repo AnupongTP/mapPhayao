@@ -85,13 +85,19 @@
     return Number(lat).toFixed(1) + "," + Number(lon).toFixed(1);
   }
 
+  // "277" alone means nothing on screen: say it is a variety.
+  function varietyText(name) {
+    const text = String(name || "").trim();
+    return !text || /^(พันธุ์|ไม่)/.test(text) ? text : `พันธุ์ ${text}`;
+  }
+
   function nextAction(parcelState = {}, stage = 0, today = new Date()) {
     const cycle = parcelState.cycle || parcelState;
     const water = parcelState.water || cycle.water || {};
-    if (!water.confirmed && !water.confirmedAt) return { id: "confirmWater", label: "ยืนยันน้ำ" };
+    if (!water.confirmed && !water.confirmedAt) return { id: "confirmWater", label: "ตอบเรื่องน้ำ" };
     if (cycle.status === "harvested") return { id: "newCycle", label: "เริ่มรอบใหม่" };
     if (cycle.status !== "planted" && !cycle.plan) return { id: "choosePlan", label: "เลือกวันปลูก" };
-    if (cycle.status === "planned" && !cycle.plantedDate) return { id: "confirmPlanting", label: "ยืนยันวันปลูกจริง" };
+    if (cycle.status === "planned" && !cycle.plantedDate) return { id: "confirmPlanting", label: "ใส่วันปลูกจริง" };
     if (cycle.status === "planted") {
       const todayText = today instanceof Date ? today.toISOString().slice(0, 10) : String(today).slice(0, 10);
       const harvestText = cycle.harvestDate ? String(cycle.harvestDate).slice(0, 10) : "";
@@ -133,5 +139,5 @@
     return { answered: values.filter((value) => value !== "na").length, na: values.filter((value) => value === "na").length, average: numeric.length ? Math.round(numeric.reduce((sum, value) => sum + value, 0) / numeric.length * 10) / 10 : null };
   }
 
-  return Object.freeze({ distinctPoints, polygonAreaM2, raiParts, raiText, centroid, liveKey, nextAction, needsAction, orderParcelList, readActivity, surveyComplete, surveySummary });
+  return Object.freeze({ distinctPoints, polygonAreaM2, raiParts, raiText, centroid, liveKey, varietyText, nextAction, needsAction, orderParcelList, readActivity, surveyComplete, surveySummary });
 });

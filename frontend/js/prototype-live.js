@@ -168,11 +168,21 @@
       }
     }
 
+    const dayKey = (value) => { const day = new Date(value); return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`; };
+
+    // A forecast kept from before midnight still holds yesterday: those days are over.
+    function usableEntry(kind, entry) {
+      if (kind !== "forecast" || !entry) return entry;
+      const days = (Array.isArray(entry.data) ? entry.data : []).filter((day) => day.date >= dayKey(now()));
+      return days.length ? { ...entry, data: days } : null;
+    }
+
     async function cached(kind, key, demoValue, load) {
       const source = SOURCES[kind];
       if (degraded) return { status: "demo", data: demoValue, fetchedAt: null, source };
-      const entry = readCache(key);
-      const fresh = entry && now().getTime() - entry.fetchedAt < TTL[kind];
+      const entry = usableEntry(kind, readCache(key));
+      const fresh = entry && now().getTime() - entry.fetchedAt < TTL[kind]
+        && (kind !== "forecast" || dayKey(entry.fetchedAt) === dayKey(now()));
       if (fresh) return { status: "cached", data: entry.data, fetchedAt: entry.fetchedAt, source };
       try {
         const value = await load();
@@ -230,7 +240,7 @@
         return { status: "snapshot", data: { monthly: product.monthly, weekly: product.weekly || null }, fetchedAt: snapshot.data.fetchedAtMs, source: SOURCES.prices };
       },
       async getMarketPrices(commodityId) {
-        const demo = { status: "demo", data: data.buyers?.[commodityId] || [], fetchedAt: null, source: SOURCES.markets };
+        const demo = { status: "demo", data: [], fetchedAt: null, source: SOURCES.markets };
         if (commodityId !== "maize_feed") return demo;
         const snapshot = await loadSnapshot();
         const markets = snapshot.data?.markets?.[commodityId];

@@ -282,8 +282,8 @@
     if (!(total < normal * 0.5)) return null;
     return {
       id: "A2", title: "ฝนน้อยกว่าปกติ 7 วันข้างหน้า", period: "อีก 7 วัน",
-      reason: `ฝนน้อยกว่าปกติ 7 วันข้างหน้า · คาด ${Math.round(total)} มม. (ปกติ ${Math.round(normal)} มม.)`,
-      source: "Open-Meteo พยากรณ์ 7 วัน · NASA POWER ค่าเฉลี่ย 10 ปี",
+      reason: `น่าจะตกราว ${Math.round(total)} มม. ปกติช่วงนี้ ${Math.round(normal)} มม.`,
+      source: "พยากรณ์จาก Open-Meteo เทียบฝนเฉลี่ย 10 ปีจาก NASA POWER",
       action: "ตรวจแหล่งน้ำสำรอง",
     };
   }
@@ -312,7 +312,7 @@
     const fromHistory = history ? historyOverlap(history, stages, riskWindows, start) : undefined;
     const overlap = fromHistory !== undefined ? fromHistory : riskOverlap({ start: stages.flowerStart, end: stages.flowerEnd }, riskWindows);
     const coverage = waterCoverage(water, { start: stages.flowerStart, end: stages.flowerEnd });
-    const limitation = stages.warning || (!overlap ? "ไม่ตรงช่วงฝนทิ้งช่วง" : coverage === "none" ? "เสี่ยงขาดน้ำ" : coverage === "unknown" ? "ควรยืนยันน้ำสำรอง" : "");
+    const limitation = stages.warning || (!overlap ? "ไม่ตรงช่วงฝนขาด" : coverage === "none" ? "เสี่ยงขาดน้ำ" : coverage === "unknown" ? "ตอบเรื่องน้ำก่อน" : "");
     return { stages, overlap, coverage, limitation };
   }
 
@@ -441,9 +441,9 @@
       alerts.push({
         id: "A1", title: `น้ำอาจไม่พอช่วง${(cycle.plan?.crop || parcel.crop) === "maize" ? "ออกไหม" : "ออกดอก"}`,
         period: `${overlap.label} ${thaiShortDate(overlap.start)}–${thaiShortDate(overlap.end)}`,
-        reason: water.confirmed ? "แหล่งน้ำที่ยืนยันยังไม่ครอบคลุมช่วงสำคัญ" : "ยังไม่ได้ยืนยันน้ำสำรองในช่วงสำคัญ",
-        source: overlap.fromHistory ? `NASA POWER ย้อนหลัง 10 ปี · ${overlap.years}/${overlap.totalYears} ปี · เกณฑ์ตั้งต้น` : `NASA POWER ย้อนหลัง 10 ปี · ข้อมูลสาธิต · ${overlap.years}/10 ปี`,
-        action: "ยืนยันว่ามีน้ำสำรองใช้ได้",
+        reason: water.confirmed ? "น้ำที่มีใช้ได้ไม่ถึงช่วงนี้" : "ยังไม่รู้ว่าช่วงนี้มีน้ำสำรองไหม",
+        source: overlap.fromHistory ? `NASA POWER ย้อนหลัง 10 ปี · ${overlap.years}/${overlap.totalYears} ปี` : `NASA POWER ย้อนหลัง 10 ปี · ตัวอย่าง · ${overlap.years}/10 ปี`,
+        action: "ดูว่ามีน้ำสำรองใช้ได้ไหม",
       });
     }
     if (cycle.status === "planted") {
@@ -455,26 +455,26 @@
           const realAlert = forecastAlert(forecast, normalRain(history, forecast[0]?.date || now, forecast.length), cycle);
           if (realAlert) alerts.push(realAlert);
         } else {
-          alerts.push({ id: "A2", title: "ฝนน้อย 7 วันข้างหน้า", period: "อีก 7 วัน", reason: data.forecast.text, source: data.forecast.source, action: "ตรวจแหล่งน้ำสำรอง" });
+          alerts.push({ id: "A2", title: "ฝนน้อย 7 วันข้างหน้า", period: "อีก 7 วัน", reason: data.forecast.text, source: data.forecast.source, action: "ตรวจแหล่งน้ำสำรอง", sample: true });
         }
       }
       const harvest = asDate(cycle.harvestDate || actualStages.harvest);
       const day = asDate(now);
       if (day >= addDays(harvest, -14) && day <= harvest && !alertIsHidden(cycle, "A3", day)) {
-        alerts.push({ id: "A3", title: "ใกล้เก็บเกี่ยว", period: `${thaiShortDate(addDays(harvest, -14))}–${thaiShortDate(harvest)}`, reason: "เตรียมแรงงานและตรวจความพร้อมของจุดรับซื้อ", source: "เกณฑ์สาธิต v0.1", action: "ตรวจแผนเก็บเกี่ยว" });
+        alerts.push({ id: "A3", title: "ใกล้เก็บเกี่ยว", period: `${thaiShortDate(addDays(harvest, -14))}–${thaiShortDate(harvest)}`, reason: "เตรียมคนเกี่ยว และถามจุดรับซื้อไว้ก่อน", source: "คำแนะนำเบื้องต้น", action: "ตรวจแผนเก็บเกี่ยว" });
       }
     }
     return alerts.slice(0, 3);
   }
 
   function estimateDefaults(parcel, data) {
-    const buyer = data.buyers[parcel.commodityId]?.[0];
+    const samplePrice = data.prices[parcel.commodityId]?.series?.slice(-1)[0];
     const costsPerRai = data.defaultCostPerRai[parcel.crop];
     const costs = Object.fromEntries(Object.entries(costsPerRai).map(([key, value]) => [key, value * parcel.areaRai]));
     return {
       areaRai: parcel.areaRai,
       yieldKgPerRai: data.defaultYield[parcel.crop],
-      priceBahtPerTon: buyer?.price || 0,
+      priceBahtPerTon: samplePrice || 0,
       costs,
     };
   }

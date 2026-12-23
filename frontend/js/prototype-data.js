@@ -12,15 +12,15 @@
       nan59: { name: "น่าน 59", crop: "rice", commodity: "rice_glutinous", type: "photoperiod", flowerFrom: "10-05", flowerTo: "10-16", harvestFrom: "11-01", harvestTo: "11-20", source: "สวทช. ยืนยันว่าไวแสง · วันเกี่ยวจากร้านเมล็ดพันธุ์", sourceUrl: "https://www.nstda.or.th/archives/rice-development/" },
       rd_maejo2: { name: "กข-แม่โจ้ 2", crop: "rice", commodity: "rice_glutinous", type: "fi" + "xed", flowerDays: 108, harvestDays: 138, dry: { flowerDays: 116, harvestDays: 146 }, source: "มหาวิทยาลัยแม่โจ้", sourceUrl: "https://researchex.mju.ac.th/dbplant/index.php/crops/rice/item/oryza-sativa" },
       spt1: { name: "สันป่าตอง 1", crop: "rice", commodity: "rice_glutinous", type: "fi" + "xed", flowerDays: 103, harvestDays: 133, harvestRange: [130, 135], source: "กรมการข้าว", sourceUrl: "https://newwebs2.ricethailand.go.th/upload/doc/7664/1674706268.pdf" },
-      phs2: { name: "พิษณุโลก 2", crop: "rice", commodity: "rice_white", type: "fi" + "xed", flowerDays: 95, harvestDays: 125, unverified: true, source: "ค่าตั้งต้น" },
-      ns3: { name: "นครสวรรค์ 3", crop: "maize", type: "fi" + "xed", flowerDays: 55, harvestDays: 115, unverified: true, source: "ค่าตั้งต้น" },
+      phs2: { name: "พิษณุโลก 2", crop: "rice", commodity: "rice_white", type: "fi" + "xed", flowerDays: 95, harvestDays: 125, unverified: true, source: "ค่าประมาณ" },
+      ns3: { name: "นครสวรรค์ 3", crop: "maize", type: "fi" + "xed", flowerDays: 55, harvestDays: 115, unverified: true, source: "ค่าประมาณ" },
       ns5: { name: "นครสวรรค์ 5", crop: "maize", type: "fi" + "xed", flowerDays: 47, harvestDays: 98, harvestRange: [95, 100], source: "วารสารแก่นเกษตร", sourceUrl: "https://li01.tci-thaijo.org/index.php/agkasetkaj/article/view/254919" },
     },
     riskWindows: [
       { id: "dry-spell", from: { m: 6, d: 20 }, to: { m: 7, d: 15 }, label: "ฝนทิ้งช่วง", years: 5 },
       { id: "rain-end", from: { m: 10, d: 15 }, to: { m: 11, d: 10 }, label: "ฝนหมด", years: 4 },
     ],
-    forecast: { text: "ฝนน้อยกว่าปกติ 7 วันข้างหน้า", source: "พยากรณ์ · ข้อมูลสาธิต" },
+    forecast: { text: "ฝนน้อยกว่าปกติ 7 วันข้างหน้า", source: "พยากรณ์ · ตัวอย่าง" },
     activityTypes: [
       { id: "fertilizer", label: "ใส่ปุ๋ย", icon: "fertilizer" },
       { id: "spray", label: "ฉีดพ่นยา", icon: "spray" },
@@ -55,31 +55,16 @@
       rice_glutinous: { label: "ข้าวเปลือกเหนียว", unit: "บาท/ตัน", moisture: "ความชื้น 15%", series: [10800, 10900, 11000, 11200, 11300, 11400, 11500, 11600, 11700, 11800, 11900, 12000] },
       maize_feed: { label: "ข้าวโพดเลี้ยงสัตว์", unit: "บาท/ตัน", moisture: "ความชื้น 14.5%", series: [9300, 9400, 9500, 9550, 9600, 9700, 9800, 9850, 9900, 10000, 10100, 10200] },
     },
-    buyers: {
-      rice_jasmine: [
-        { name: "จุดรับซื้อตัวอย่าง ก", price: 16000, verifiedBy: "จนท.เกษตรอำเภอ", verifiedAt: "ข้อมูลสาธิต", verifiedDaysAgo: 2 },
-        { name: "จุดรับซื้อตัวอย่าง ข", price: 15700, verifiedBy: "จนท.เกษตรอำเภอ", verifiedAt: "ข้อมูลสาธิต", verifiedDaysAgo: 5 },
-      ],
-      rice_white: [],
-      rice_glutinous: [
-        { name: "จุดรับซื้อตัวอย่าง ค", price: 12000, verifiedBy: "จนท.เกษตรอำเภอ", verifiedAt: "ข้อมูลสาธิต", verifiedDaysAgo: 3 },
-        { name: "จุดรับซื้อตัวอย่าง ง", price: 11800, verifiedBy: "จนท.เกษตรอำเภอ", verifiedAt: "ข้อมูลสาธิต", verifiedDaysAgo: 6 },
-      ],
-      maize_feed: [
-        { name: "จุดรับซื้อตัวอย่าง จ", price: 10200, verifiedBy: "จนท.เกษตรอำเภอ", verifiedAt: "ข้อมูลสาธิต", verifiedDaysAgo: 4 },
-        { name: "จุดรับซื้อตัวอย่าง ฉ", price: 10000, verifiedBy: "จนท.เกษตรอำเภอ", verifiedAt: "ข้อมูลสาธิต", verifiedDaysAgo: 9 },
-      ],
-    },
     aiScripts: {
       questions: ["ควรปลูกช่วงไหนดี", "ใบเหลืองเป็นหย่อม ๆ", "ต้องเตรียมน้ำเท่าไร", "ขายที่ไหนดี"],
       answers: {
-        "ควรปลูกช่วงไหนดี": "สำหรับ{crop}พันธุ์{variety} ({plan}) ช่วงออกดอกหรือออกไหมอิงเกณฑ์สาธิต v0.1 โดยมีสถานะน้ำ {water} ควรยืนยันวันปลูกและน้ำสำรองกับเจ้าหน้าที่ก่อน",
-        "ใบเหลืองเป็นหย่อม ๆ": "อาการของ{crop}พันธุ์{variety}อาจเกิดได้หลายสาเหตุ เช่น น้ำหรือธาตุอาหาร (แผน {plan}, น้ำ{water}) ขอทราบว่าเริ่มเหลืองหลังใส่ปุ๋ยหรือหลังฝนทิ้งช่วงหรือไม่",
-        "ต้องเตรียมน้ำเท่าไร": "สำหรับ{crop}พันธุ์{variety} ({plan}) ควรตรวจแหล่งน้ำที่ใช้ได้จริงและรอบส่งน้ำ ข้อมูลน้ำปัจจุบันคือ {water} ตามเกณฑ์สาธิต v0.1",
-        "ขายที่ไหนดี": "ผลผลิต{crop}พันธุ์{variety} ({plan}) ควรเปรียบเทียบราคาจุดรับซื้อใกล้แปลงและเงื่อนไขความชื้นก่อนตัดสินใจ ข้อมูลผู้ซื้อในต้นแบบเป็นข้อมูลสาธิต · สถานะน้ำ {water}",
+        "ควรปลูกช่วงไหนดี": "{crop}พันธุ์ {variety} ({plan}) ให้เลือกวันที่ออกดอกหรือออกไหมไม่ตรงช่วงฝนขาด ตอนนี้เรื่องน้ำ: {water} ถ้ามีน้ำสำรองจะเลือกวันปลูกได้กว้างขึ้น ถามเจ้าหน้าที่เกษตรก่อนตัดสินใจ",
+        "ใบเหลืองเป็นหย่อม ๆ": "{crop}พันธุ์ {variety} ใบเหลืองได้หลายสาเหตุ เช่น ขาดน้ำหรือขาดปุ๋ย ({plan} น้ำ: {water}) เริ่มเหลืองหลังใส่ปุ๋ย หรือหลังฝนขาดช่วง",
+        "ต้องเตรียมน้ำเท่าไร": "{crop}พันธุ์ {variety} ({plan}) ดูก่อนว่ามีน้ำอะไรใช้ได้ และน้ำส่งมาทุกกี่วัน ตอนนี้เรื่องน้ำ: {water}",
+        "ขายที่ไหนดี": "{crop}พันธุ์ {variety} ({plan}) ถามราคาหลายที่ก่อนขาย และถามว่าหักความชื้นเท่าไร ตอนนี้ยังไม่มีรายชื่อจุดรับซื้อข้าวในหน้านี้",
       },
       confidence: "คำตอบตัวอย่าง · ไม่ใช่คำแนะนำจากผู้เชี่ยวชาญ",
-      sources: ["เกณฑ์สาธิต v0.1 · 18 ธ.ค. 2569", "ข้อมูลแปลงตัวอย่าง · 18 ธ.ค. 2569"],
+      sources: ["คำตอบเขียนไว้เป็นตัวอย่าง"],
     },
     rotationOptions: [
       { name: "ถั่วเขียว", days: 65, needsWater: false },

@@ -181,7 +181,9 @@
 
     function deleteActivity(parcelId, id) {
       return enqueue(parcelId, async (started) => {
-        await request(`/activities/${encodeURIComponent(id)}`, "DELETE", undefined, started);
+        try { await request(`/activities/${encodeURIComponent(id)}`, "DELETE", undefined, started); }
+        // Already gone: an earlier try worked but its reply was lost, or another phone deleted it.
+        catch (error) { if (error.statusCode !== 404) throw error; checkUser(started); }
         const cycle = open.get(parcelId);
         if (cycle) cycle.activities = cycle.activities.filter((item) => item.id !== id);
       });

@@ -390,7 +390,11 @@
 .proto-rain-name small, .proto-rain-value small { font-size: 13px; }
 /* Field-work rows, previous cycles and empty state: stacked text, no glued words */
 .proto-activity-list, .proto-past-cycles { display: grid; gap: 0; margin-top: 8px; }
-.proto-activity-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #e5e7eb; }
+.proto-activity-item { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 12px; padding: 10px 0; border: 0; border-top: 1px solid #e5e7eb; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.proto-button-danger { border-color: #fecaca; color: #b91c1c; }
+.proto-button-danger-solid { min-height: 48px; border-color: #b91c1c; background: #b91c1c; color: #ffffff; }
+.proto-sheet-footer:has(.proto-delete-question) { flex-wrap: wrap; }
+.proto-delete-question { flex: 1 0 100%; margin: 0; color: #374151; font-size: 16px; line-height: 1.5; font-weight: 700; }
 .proto-activity-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
 .proto-activity-copy strong { color: #374151; font-size: 15px; line-height: 1.4; font-weight: 700; }
 .proto-activity-copy small { color: #64748b; font-size: 14px; line-height: 1.4; overflow-wrap: break-word; }
@@ -407,7 +411,7 @@
 .proto-step { overflow-wrap: normal; }
 .proto-title { white-space: nowrap; }
 .proto-header-actions { min-width: 0; }
-.proto-header-actions .proto-demo-badge { white-space: normal; text-align: center; }
+.proto-demo-badge { white-space: nowrap; vertical-align: middle; }
 /* Phone held sideways: give the content more height */
 @media (orientation: landscape) and (max-height: 480px) {
   .proto-header { min-height: 44px; padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }

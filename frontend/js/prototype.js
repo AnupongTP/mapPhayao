@@ -35,7 +35,7 @@
   const BRIDGE = window.ProtoBridge;
   const UI_KEY = "farmtech.tabs.ui.v1";
   const SAVE_FAILED = "บันทึกไม่สำเร็จ ลองอีกครั้ง";
-  const SAVE_CONFLICT = "ข้อมูลนี้ถูกแก้จากเครื่องอื่นแล้ว โหลดข้อมูลล่าสุดให้แล้ว";
+  const SAVE_CONFLICT = "มีการแก้จากอีกเครื่องไปแล้ว นี่คือข้อมูลล่าสุด";
   const SIM_BLOCKED = "ออกจากวันที่จำลองก่อนบันทึก";
   const DEFAULT_SETTINGS = { alerts: { A1: true, A2: true, A3: true, A4: true, forecast: true }, quietHours: true, channel: "line" };
   // The browser keeps display choices only. Plans and field work live in the database.
@@ -151,7 +151,7 @@
   function varietyLabel(parcel, crop, varietyId) {
     const calculated = DATA.varieties[varietyId]?.name || "";
     if (crop !== parcel.crop || !parcel.varietyName || parcel.varietyId) return calculated || parcel.varietyName || "ไม่ระบุพันธุ์";
-    return calculated ? `${parcel.varietyName} (คำนวณด้วย ${calculated})` : parcel.varietyName;
+    return calculated ? `${parcel.varietyName} (เทียบกับ ${calculated})` : parcel.varietyName;
   }
 
   const currentView = () => viewFor(currentParcel());
@@ -168,7 +168,7 @@
   };
   const thaiNumber = (value, decimals = 0) => Number(value || 0).toLocaleString("th-TH", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   const cycleStart = (cycle) => cycle.plantedDate || cycle.plan?.[cycle.plan.selected || "A"] || null;
-  const contextLine = (view) => [view.supported && !view.unanswered ? LOGIC.seasonLabel(view.crop, cycleStart(view.cycle) || defaultPlan().A) : "", view.supported ? view.varietyLabel : view.source.cropLabel, view.source.areaText].filter(Boolean).join(" · ");
+  const contextLine = (view) => [view.supported && !view.unanswered ? LOGIC.seasonLabel(view.crop, cycleStart(view.cycle) || defaultPlan().A) : "", view.supported ? PARCELS.varietyText(view.varietyLabel) : view.source.cropLabel, view.source.areaText].filter(Boolean).join(" · ");
   const statusText = (view) => !view.supported ? "ยังวางแผนไม่ได้" : view.unanswered ? "ยังไม่ได้ตอบ" : ({ planning: "ยังไม่ได้วางแผน", planned: "วางแผนปลูกแล้ว", planted: "กำลังปลูก", harvested: "เก็บเกี่ยวแล้ว" })[view.cycle.status];
   const LIVE = window.ProtoLive || null;
   const liveData = { forecast: {}, history: {}, prices: {}, markets: {} };
@@ -189,14 +189,16 @@
   function needLive(kind, key, load) {
     const id = `${kind}:${key}`;
     const existing = liveData[kind][key];
-    if (existing && existing.degraded === Boolean(state.degraded)) return;
+    // Left open past midnight, the page must ask for a new forecast.
+    const day = kind === "forecast" ? LOGIC.dateIso(new Date()) : "";
+    if (existing && existing.degraded === Boolean(state.degraded) && existing.day === day) return;
     if (livePending.has(id)) return;
     livePending.add(id);
     const requestedDegraded = Boolean(state.degraded);
     load().then((result) => {
       livePending.delete(id);
       if (requestedDegraded !== Boolean(state.degraded)) return;
-      liveData[kind][key] = { ...result, degraded: requestedDegraded };
+      liveData[kind][key] = { ...result, degraded: requestedDegraded, day };
       scheduleRender();
     }, () => { livePending.delete(id); });
   }
@@ -227,11 +229,8 @@
     render();
   }
 
-  function anyRealData() {
-    const parcel = currentParcel();
-    const commodity = marketCommodity || commodityFor(currentView());
-    return [liveForecast(parcel), liveHistory(parcel), livePrices(commodity), liveMarkets(commodity)].some(isReal);
-  }
+  // Sits on each part that is not real, instead of one vague badge for the page.
+  const sampleTag = `<span class="proto-demo-badge">ตัวอย่าง</span>`;
 
   function resetLive() {
     for (const kind of Object.keys(liveData)) liveData[kind] = {};
@@ -252,7 +251,7 @@
     if (state.simulatedDate) return SIM_BLOCKED;
     const status = STORE.getStatus();
     if (session.login !== "signed-in") return "เข้าสู่ระบบผ่าน LINE ก่อนบันทึก";
-    if (status === "unavailable") return "ยังบันทึกไม่ได้ในตอนนี้ แผนที่ยังใช้ได้ตามปกติ";
+    if (status === "unavailable") return "ตอนนี้ดูได้อย่างเดียว ยังบันทึกไม่ได้";
     if (status !== "ready") return "ยังโหลดข้อมูลที่บันทึกไว้ไม่เสร็จ ลองอีกครั้ง";
     return "";
   }
@@ -260,13 +259,13 @@
   const saveCycle = (parcel, change) => STORE.saveCycle(parcel.id, (latest) => change(latest ? followParcel(parcel, latest) : startingCycle(parcel)));
 
   // Runs one save. The form stays open with its values until the server has accepted it.
-  async function runSave(button, work, message) {
+  async function runSave(button, work, message, { busy = "กำลังบันทึก", failed = SAVE_FAILED } = {}) {
     if (saveBusy) return false;
     const blocked = saveBlockedReason();
     if (blocked) { showToast(blocked); return false; }
     saveBusy = true;
     const label = button?.innerHTML;
-    if (button) { button.disabled = true; button.textContent = "กำลังบันทึก"; }
+    if (button) { button.disabled = true; button.textContent = busy; }
     const restore = () => { if (button?.isConnected) { button.disabled = false; button.innerHTML = label; } };
     try {
       await work();
@@ -274,7 +273,7 @@
       if (error.stale) return false;
       restore();
       if (error.conflict) { planController?.forget(); scheduleRender(); }
-      showToast(error.conflict ? SAVE_CONFLICT : error.statusCode === 401 ? "หมดเวลาเข้าสู่ระบบ ปิดแล้วเปิดใหม่จาก LINE" : error.statusCode === 400 ? "บันทึกไม่ได้ ตรวจตัวเลขและข้อความอีกครั้ง" : SAVE_FAILED);
+      showToast(error.conflict ? SAVE_CONFLICT : error.statusCode === 401 ? "เปิดหน้านี้ไว้นานเกินไป ปิดแล้วเปิดใหม่จาก LINE" : error.statusCode === 400 ? "บันทึกไม่ได้ ดูตัวเลขและข้อความอีกครั้ง" : failed);
       return false;
     } finally {
       saveBusy = false;
@@ -396,7 +395,7 @@
 
   const appContext = {
     state: () => state, render, today: () => today(), data: DATA, logic: LOGIC, parcels: PARCELS,
-    icon, showToast, openOverlay, closeOverlay, go, openWaterSheet, allParcels, defaultPlan,
+    icon, sampleTag, showToast, openOverlay, closeOverlay, go, openWaterSheet, allParcels, defaultPlan,
     view: viewById, runSave, saveCycle, saveQuietly, store: STORE, harvestDateFor, notices, gate, estimateFor,
     liveForecast: (id) => liveForecast(allParcels().find((item) => item.id === id)),
     liveHistory: (id) => liveHistory(allParcels().find((item) => item.id === id)),
@@ -417,9 +416,9 @@
     if (session.login !== "signed-in") return "";
     const status = STORE.getStatus();
     return [
-      session.stale && allParcels().length ? `<div class="proto-banner" role="status">ข้อมูลอาจไม่ล่าสุด · โหลดรายการแปลงใหม่ไม่สำเร็จ</div>` : "",
-      status === "failed" ? `<div class="proto-banner proto-banner-action" role="status"><span>โหลดแผนที่บันทึกไว้ไม่สำเร็จ</span><button class="proto-button proto-button-neutral" data-proto-action="plans-reload">ลองอีกครั้ง</button></div>` : "",
-      status === "unavailable" ? `<div class="proto-banner" role="status">ยังบันทึกแผนไม่ได้ในตอนนี้ แผนที่ยังใช้ได้ตามปกติ</div>` : "",
+      session.stale && allParcels().length ? `<div class="proto-banner" role="status">โหลดแปลงใหม่ไม่ได้ ที่เห็นอาจไม่ใช่ข้อมูลล่าสุด</div>` : "",
+      status === "failed" ? `<div class="proto-banner proto-banner-action" role="status"><span>เปิดแผนปลูกที่บันทึกไว้ไม่ได้</span><button class="proto-button proto-button-neutral" data-proto-action="plans-reload">ลองอีกครั้ง</button></div>` : "",
+      status === "unavailable" ? `<div class="proto-banner" role="status">ตอนนี้ดูได้อย่างเดียว ยังบันทึกแผนปลูกไม่ได้</div>` : "",
     ].join("");
   }
 
@@ -445,10 +444,9 @@
       app.innerHTML = `${menuButton}${tabBar}`;
     } else {
       const dateLine = state.simulatedDate ? `<button class="proto-simbar" data-proto-action="real-date">วันที่จำลอง: ${esc(thaiDate(state.simulatedDate))} · ใช้วันที่จริง</button>` : "";
-      const degraded = state.degraded ? `<div class="proto-banner">โหมดจำลองขัดข้อง · หยุดสรุปที่ต้องใช้พยากรณ์ล่าสุด</div>` : "";
+      const degraded = state.degraded ? `<div class="proto-banner">กำลังจำลองว่าดึงข้อมูลไม่ได้ จึงไม่เตือนเรื่องฝน</div>` : "";
       const context = activeTab === "price" && view ? `<button class="proto-context" data-proto-action="switch-parcel"><span class="proto-context-icon">${icon("parcels")}</span><span class="proto-context-main"><strong>${esc(view.source.name)}</strong><span>${esc(contextLine(view))}</span></span><span class="proto-context-chevron">${icon("chevron-down")}</span></button>` : "";
-      const badge = activeTab !== "ask" && anyRealData() ? "ข้อมูลจริงบางส่วน" : "ข้อมูลสาธิต";
-      app.innerHTML = `<header class="proto-header"><h1 class="proto-title">${esc(titles[activeTab])}</h1><div class="proto-header-actions"><span class="proto-demo-badge">${badge}</span>${menuButton}</div></header>${context}${dateLine}<main class="proto-main" id="proto-main">${degraded}${activeTab === "ask" ? "" : notices()}${renderTab(view)}</main>${tabBar}`;
+      app.innerHTML = `<header class="proto-header"><h1 class="proto-title">${esc(titles[activeTab])}</h1><div class="proto-header-actions">${menuButton}</div></header>${context}${dateLine}<main class="proto-main" id="proto-main">${degraded}${activeTab === "ask" ? "" : notices()}${renderTab(view)}</main>${tabBar}`;
     }
     if (activeTab === "plan") {
       planController = planController || window.ProtoPlan.create(appContext);
@@ -471,7 +469,7 @@
 
   function renderFooter(note = "", options = {}) {
     const className = options.fresh ? `proto-fresh${options.stale ? " is-stale" : ""}` : "proto-footer";
-    return `<p class="${className}">${note ? `<span>${esc(note)}</span>` : ""}<span>เกณฑ์สาธิต v0.1 — ยังไม่ผ่านผู้เชี่ยวชาญ</span></p>`;
+    return `<p class="${className}">${note ? `<span>${esc(note)}</span>` : ""}<span>คำแนะนำเบื้องต้น ผู้เชี่ยวชาญยังไม่ได้ตรวจ</span></p>`;
   }
 
   function marketView() {
@@ -510,11 +508,10 @@
     }).join("");
     const markets = liveMarkets(commodity);
     const realMarkets = isReal(markets) && Array.isArray(markets.data) && markets.data.length ? markets.data : null;
-    const buyers = DATA.buyers[commodity] || [];
     const freshness = state.degraded ? `ราคาล่าสุด ${thaiDate(LOGIC.addDays(today(), -3))} · รออัปเดต`
-      : realPrices ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · ไฟล์ที่ดึงไว้ ${thaiTime(prices.fetchedAt)}`
-        : hasRealPrice(commodity) ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · อัปเดต ${thaiDate(today())} · ข้อมูลสาธิต`
-          : "ราคาสินค้านี้เป็นข้อมูลสาธิต";
+      : realPrices ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · ดึงมาเมื่อ ${thaiTime(prices.fetchedAt)}`
+        : hasRealPrice(commodity) ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · อัปเดต ${thaiDate(today())} · ตัวอย่าง`
+          : "ราคานี้เป็นตัวอย่าง";
     const title = cycle?.status === "harvested" && cycle.harvest ? `<section class="proto-section"><h2 class="proto-section-title">ผลจริงรอบนี้</h2><dl class="proto-output-list"><div class="proto-output-pair"><dt>ผลผลิต</dt><dd>${thaiNumber(cycle.harvest.yieldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ราคาขาย</dt><dd>${thaiNumber(cycle.harvest.priceBahtPerTon)} บาท/ตัน</dd></div><div class="proto-output-pair"><dt>ต้นทุนจริง</dt><dd>${thaiNumber(cycle.harvest.actualCostBaht)} บาท</dd></div><div class="proto-output-pair"><dt>ขายแล้ว</dt><dd>${thaiNumber(cycle.harvest.soldKg || 0)} กก.</dd></div><div class="proto-output-pair"><dt>กำไร (จากที่ขายได้จริง)</dt><dd>${thaiNumber((Number(cycle.harvest.soldKg) || 0) / 1000 * Number(cycle.harvest.priceBahtPerTon || 0) - Number(cycle.harvest.actualCostBaht || 0))} บาท</dd></div></dl></section>` : "";
     const outputs = estimate ? LOGIC.computeProfit(estimate) : null;
     const latestValue = realPrices?.weekly ? Math.round(realPrices.weekly.value) : values[lastIndex];
@@ -522,17 +519,14 @@
     const selectedValue = values[selectedIndex];
     const priceCaption = realPrices
       ? `ราคาเฉลี่ยทั้งประเทศ${realPrices.weekly ? ` สัปดาห์ที่ ${realPrices.weekly.week} ${months[realPrices.weekly.month - 1]} ${realPrices.weekly.yearTh}` : ""} · ${sourceLink(prices.source)} · กราฟรายเดือน`
-      : hasRealPrice(commodity) ? `ราคาเฉลี่ยทั้งประเทศ ${months[currentMonth]} · สศก. · ข้อมูลสาธิต`
-        : "ข้อมูลสาธิต · ยังไม่มีราคาจริงของสินค้านี้ ดูราคาที่จุดรับซื้อก่อนขาย";
+      : hasRealPrice(commodity) ? `ราคาเฉลี่ยทั้งประเทศ ${months[currentMonth]} · สศก. · ตัวอย่าง`
+        : "ยังไม่มีราคาจริงของข้าวชนิดนี้ ถามราคาที่จุดรับซื้อก่อนขาย";
     const buyerRows = realMarkets ? realMarkets.map((buyer) => `<article class="proto-buyer"><span class="proto-row-icon">${icon("pin")}</span><span class="proto-buyer-info"><strong>${esc(buyer.market)}</strong><small>ที่มา สศก. · ${esc(buyer.province || "—")} · <span class="proto-nowrap">${esc(thaiDate(buyer.date))}</span></small></span><strong>${thaiNumber(buyer.priceTon)} บาท/ตัน</strong></article>`).join("")
-      : buyers.length ? buyers.map((buyer) => {
-      const verifiedDate = Number.isInteger(buyer.verifiedDaysAgo) ? thaiDate(LOGIC.addDays(today(), -buyer.verifiedDaysAgo)) : "—";
-      return `<article class="proto-buyer"><span class="proto-row-icon">${icon("pin")}</span><span class="proto-buyer-info"><strong>${esc(buyer.name)}</strong><small>ยืนยันโดย ${esc(buyer.verifiedBy)} · <span class="proto-nowrap">${esc(verifiedDate)}</span></small></span><strong>${thaiNumber(buyer.price)} บาท/ตัน</strong></article>`;
-    }).join("") : `<p class="proto-empty">ยังไม่มีข้อมูลจุดรับซื้อสำหรับสินค้านี้</p>`;
+      : `<p class="proto-empty">ยังไม่มีข้อมูลจุดรับซื้อ</p>`;
     const buyerTitle = realMarkets ? "จุดรับซื้อ · ราคารายวัน สศก." : "จุดรับซื้อใกล้แปลง";
     return `<div class="proto-pane"><div class="proto-segmented" role="group" aria-label="มุมมองตลาด"><button data-proto-action="market-price" aria-pressed="${marketMode === "price"}">ราคา</button><button data-proto-action="market-calc" aria-pressed="${marketMode === "profit"}">คำนวณกำไร</button></div>
-      ${marketMode === "price" ? `<section class="proto-section proto-price-card"><div class="proto-price-eyebrow">${esc(priceData.label)} · ${esc(priceData.moisture)}</div><div class="proto-price-line"><strong>${thaiNumber(latestValue)}</strong><span>${esc(priceData.unit)}</span><span class="proto-price-delta proto-delta-${delta.dir}">${deltaText}</span></div><p class="proto-price-caption">${priceCaption}</p><label class="proto-field">สินค้า<select data-proto-input="market-commodity">${commodityKeys.map((key) => `<option value="${key}" ${key === commodity ? "selected" : ""}>${esc(DATA.prices[key].label)}</option>`).join("")}</select></label><p class="proto-chart-selected" aria-live="polite">ราคาเฉลี่ยเดือน ${selectedMonth} · ${thaiNumber(selectedValue)} บาท/ตัน</p><div class="proto-chart" aria-label="ราคาเฉลี่ย ${values.length} เดือน">${chart}</div><p class="proto-hint">แตะหรือเลือกแท่งเพื่ออ่านราคา</p></section>
-      <section class="proto-section"><h2 class="proto-section-title">${buyerTitle}</h2><div class="proto-rows">${buyerRows}</div></section>${outputs ? `<section class="proto-section"><button class="proto-profit-summary" data-proto-action="market-calc"><span class="proto-row-icon">${icon("chart")}</span><span class="proto-row-text"><strong>${cycle.status === "harvested" ? "ประมาณการก่อนขาย (ไม่ใช่ผลจริง)" : "ประมาณกำไรรอบนี้"}</strong><small>ประมาณ ${thaiNumber(outputs.netProfit)} บาท · ราคาคุ้มทุน ${thaiNumber(outputs.breakEven)} บาท/ตัน</small></span><span class="proto-row-chevron">${icon("chevron-down")}</span></button></section>` : ""}${title}${renderFooter(freshness, { fresh: true, stale: state.degraded })}` : `${gate() || profitWaiting() || (estimate ? renderProfitForm(view, estimate) : `<section class="proto-section"><h2 class="proto-section-title">${esc(view.source.name)}</h2>${parcelPicker(view.source)}<p class="proto-copy">ยังวางแผนพืชนี้ไม่ได้ (${esc(view.source.cropLabel)})</p></section>`)}${renderFooter(freshness, { fresh: true, stale: state.degraded })}`}</div>`;
+      ${marketMode === "price" ? `<section class="proto-section proto-price-card"><div class="proto-price-eyebrow">${esc(priceData.label)} · ${esc(priceData.moisture)}${realPrices ? "" : ` ${sampleTag}`}</div><div class="proto-price-line"><strong>${thaiNumber(latestValue)}</strong><span>${esc(priceData.unit)}</span><span class="proto-price-delta proto-delta-${delta.dir}">${deltaText}</span></div><p class="proto-price-caption">${priceCaption}</p><label class="proto-field">สินค้า<select data-proto-input="market-commodity">${commodityKeys.map((key) => `<option value="${key}" ${key === commodity ? "selected" : ""}>${esc(DATA.prices[key].label)}</option>`).join("")}</select></label><p class="proto-chart-selected" aria-live="polite">ราคาเฉลี่ยเดือน ${selectedMonth} · ${thaiNumber(selectedValue)} บาท/ตัน</p><div class="proto-chart" aria-label="ราคาเฉลี่ย ${values.length} เดือน">${chart}</div><p class="proto-hint">แตะที่แท่งเพื่อดูราคาแต่ละเดือน</p></section>
+      <section class="proto-section"><h2 class="proto-section-title">${buyerTitle}</h2>${realMarkets ? `<div class="proto-rows">${buyerRows}</div>` : buyerRows}</section>${outputs ? `<section class="proto-section"><button class="proto-profit-summary" data-proto-action="market-calc"><span class="proto-row-icon">${icon("chart")}</span><span class="proto-row-text"><strong>${cycle.status === "harvested" ? "ประมาณการก่อนขาย (ไม่ใช่ผลจริง)" : "ประมาณกำไรรอบนี้"}</strong><small>ประมาณ ${thaiNumber(outputs.netProfit)} บาท · ขายเท่าทุนที่ ${thaiNumber(outputs.breakEven)} บาท/ตัน</small></span><span class="proto-row-chevron">${icon("chevron-down")}</span></button></section>` : ""}${title}${renderFooter(freshness, { fresh: true, stale: state.degraded })}` : `${gate() || profitWaiting() || (estimate ? renderProfitForm(view, estimate) : `<section class="proto-section"><h2 class="proto-section-title">${esc(view.source.name)}</h2>${parcelPicker(view.source)}<p class="proto-copy">ยังวางแผนพืชนี้ไม่ได้ (${esc(view.source.cropLabel)})</p></section>`)}${renderFooter(freshness, { fresh: true, stale: state.degraded })}`}</div>`;
   }
 
   // Default numbers must never stand in for saved ones that have not arrived.
@@ -550,7 +544,7 @@
   function priceBasis(view, estimate) {
     if (Number(estimate.priceBahtPerTon) !== Number(defaultEstimate(view).priceBahtPerTon)) return "";
     const label = DATA.prices[view.parcel.commodityId]?.label || "";
-    const text = isReal(livePrices(view.parcel.commodityId)) ? `ราคาตั้งต้น: ${label} เฉลี่ยทั้งประเทศ สศก.` : `ราคาตัวอย่างของ${label} ไม่ใช่ราคาจริง ใส่ราคาที่จุดรับซื้อให้จริงก่อนดูกำไร`;
+    const text = isReal(livePrices(view.parcel.commodityId)) ? `ตัวเลขที่ใส่ไว้คือราคา${label}เฉลี่ยทั้งประเทศ จาก สศก. แก้เป็นราคาที่คุณขายได้` : `ราคาตัวอย่างของ${label} ไม่ใช่ราคาจริง ใส่ราคาที่จุดรับซื้อให้คุณก่อนดูกำไร`;
     return `<p class="proto-hint" data-proto-price-basis>${text}</p>`;
   }
 
@@ -559,9 +553,9 @@
     const output = (name, label, value, decimals = 0) => `<div class="proto-output-pair"><dt>${label}</dt><dd data-proto-out="${name}" class="${value < 0 ? "proto-danger-text" : ""}">${value == null ? "—" : `${thaiNumber(value, decimals)} ${outputUnits[name]}`}${value < 0 ? " · ขาดทุน" : ""}</dd></div>`;
     const scenario = (label, value) => `<li class="proto-scenario-row"><span>${label}</span><strong class="${value < 0 ? "proto-danger-text" : ""}">${thaiNumber(value)} บาท${value < 0 ? " · ขาดทุน" : ""}</strong></li>`;
     const picker = parcelPicker(view.source);
-    return `<section class="proto-section"><h2 class="proto-section-title">ผลผลิตและราคา</h2>${picker}<div class="proto-form-grid proto-profit-fields"><label class="proto-field">พื้นที่ (ไร่)<input type="number" min="0" step="0.01" name="areaRai" value="${esc(estimate.areaRai)}"></label><label class="proto-field">ผลผลิตคาดหมาย (กก./ไร่)<input type="number" min="0" step="1" name="yieldKgPerRai" value="${esc(estimate.yieldKgPerRai)}"></label><label class="proto-field">ราคาขาย (บาท/ตัน)<input type="number" min="0" step="1" name="priceBahtPerTon" value="${esc(estimate.priceBahtPerTon)}"></label></div>${priceBasis(view, estimate)}<p class="proto-hint">แก้ตัวเลขเพื่อดูผลทันที</p><div class="proto-profit-status" data-proto-profit-status role="status">${profitStatusHtml(view)}</div></section>
+    return `<section class="proto-section"><h2 class="proto-section-title">ผลผลิตและราคา</h2>${picker}<div class="proto-form-grid proto-profit-fields"><label class="proto-field">พื้นที่ (ไร่)<input type="number" min="0" step="0.01" name="areaRai" value="${esc(estimate.areaRai)}"></label><label class="proto-field">คาดว่าจะเก็บได้ (กก./ไร่)<input type="number" min="0" step="1" name="yieldKgPerRai" value="${esc(estimate.yieldKgPerRai)}"></label><label class="proto-field">ราคาขาย (บาท/ตัน)<input type="number" min="0" step="1" name="priceBahtPerTon" value="${esc(estimate.priceBahtPerTon)}"></label></div>${priceBasis(view, estimate)}<p class="proto-hint">แก้ตัวเลขเพื่อดูผลทันที</p><div class="proto-profit-status" data-proto-profit-status role="status">${profitStatusHtml(view)}</div></section>
       <section class="proto-section"><h2 class="proto-section-title"><span>ต้นทุน</span><span class="proto-section-meta">บาท รวมทั้งแปลง</span></h2><div class="proto-profit-form"><div class="proto-cost-grid">${Object.entries(costNames).map(([key, label]) => `<label class="proto-field"><span class="proto-cost-label"><span>${label} (บาท)</span>${key === "householdLabor" ? `<span class="proto-inline-tag">ไม่ใช่เงินสด</span>` : ""}</span><input type="number" min="0" step="1" name="cost-${key}" value="${esc(estimate.costs?.[key] ?? 0)}"></label>`).join("")}</div></div></section>
-      <section class="proto-section"><h2 class="proto-section-title">ผลลัพธ์</h2><div class="proto-profit-net"><span>กำไรสุทธิ</span><strong class="${outputs.netProfit < 0 ? "proto-danger-text" : ""}"><span data-proto-out="netProfit">${thaiNumber(outputs.netProfit)}${outputs.netProfit < 0 ? " · ขาดทุน" : ""}</span> บาท</strong></div><dl class="proto-output-list">${output("tons", "ผลผลิตรวม", outputs.tons, 2)}${output("revenue", "รายรับ", outputs.revenue)}${output("cashCost", "ต้นทุนเงินสด", outputs.cashCost)}${output("totalCost", "ต้นทุนรวม", outputs.totalCost)}${output("cashProfit", "กำไรเงินสด", outputs.cashProfit)}${output("netPerRai", "กำไรต่อไร่", outputs.netPerRai)}${output("breakEven", "ราคาคุ้มทุน", outputs.breakEven)}</dl><ul class="proto-scenario-list">${scenario("ราคาลด 10%", outputs.scenarios.priceDown10)}${scenario("ผลผลิตลด 15%", outputs.scenarios.yieldDown15)}${scenario("ทั้งสองอย่าง", outputs.scenarios.both)}</ul></section>`;
+      <section class="proto-section"><h2 class="proto-section-title">ผลลัพธ์</h2><div class="proto-profit-net"><span>กำไรสุทธิ</span><strong class="${outputs.netProfit < 0 ? "proto-danger-text" : ""}"><span data-proto-out="netProfit">${thaiNumber(outputs.netProfit)}${outputs.netProfit < 0 ? " · ขาดทุน" : ""}</span> บาท</strong></div><dl class="proto-output-list">${output("tons", "ผลผลิตรวม", outputs.tons, 2)}${output("revenue", "รายรับ", outputs.revenue)}${output("cashCost", "ต้นทุนเงินสด", outputs.cashCost)}${output("totalCost", "ต้นทุนรวม", outputs.totalCost)}${output("cashProfit", "กำไรเงินสด", outputs.cashProfit)}${output("netPerRai", "กำไรต่อไร่", outputs.netPerRai)}${output("breakEven", "ขายเท่าทุนที่", outputs.breakEven)}</dl><ul class="proto-scenario-list">${scenario("ราคาลด 10%", outputs.scenarios.priceDown10)}${scenario("ผลผลิตลด 15%", outputs.scenarios.yieldDown15)}${scenario("ทั้งสองอย่าง", outputs.scenarios.both)}</ul></section>`;
   }
 
   function refreshProfitOutputs() {
@@ -592,12 +586,12 @@
     const blocked = gate();
     if (blocked) return `<div class="proto-pane">${blocked}</div>`;
     const contextConfirmed = aiConfirmed.has(view.source.id);
-    const context = view.supported ? `${cropName(view.crop)} · ${view.varietyLabel} · ${plantingText(view)} · ระยะ ${stageText(view)} · น้ำ ${waterText(view)}`
+    const context = view.supported ? `${cropName(view.crop)} ${PARCELS.varietyText(view.varietyLabel)} · ${plantingText(view)} · ระยะ${stageText(view)} · น้ำ: ${waterText(view)}`
       : `${view.source.cropLabel} · ยังวางแผนพืชนี้ไม่ได้`;
     const chat = chatMessages.map((message, index) => `<div class="proto-message ${message.user ? "proto-is-user" : ""}">${esc(message.text)}${message.sources ? `<div class="proto-source-list">${message.sources.map((source) => `<span class="proto-source-chip">${esc(source)}</span>`).join("")}</div>` : ""}${message.confidence ? `<p class="proto-small">${esc(message.confidence)}</p>` : ""}</div>${!message.user && index === chatMessages.length - 1 ? `<button class="proto-forward-button" data-proto-action="forward-officer">${icon("send")} ส่งต่อเจ้าหน้าที่</button>` : ""}`).join("");
-    return `<div class="proto-pane proto-ai-pane"><section class="proto-section"><h2 class="proto-section-title">บริบทสำหรับคำตอบ</h2><p class="proto-copy">AI จะใช้ข้อมูลนี้ตอบ: ${esc(context)}</p><div class="proto-wrap"><button class="proto-button proto-button-primary proto-pill-button" data-proto-action="ai-confirm">ถูกต้อง</button><button class="proto-button proto-button-neutral proto-pill-button" data-proto-action="switch-parcel">เปลี่ยนแปลง</button>${contextConfirmed ? `<span class="proto-status-pill proto-tag-ok">ยืนยันแล้ว</span>` : ""}</div><p class="proto-hint">คำตอบทั้งหมดเป็นสคริปต์ตัวอย่าง ไม่ได้ส่งข้อมูลออกจากเครื่อง</p><p class="proto-hint">FarmerAI ตัวจริงอยู่ในเมนู LINE ด้วย</p></section>
-      <section class="proto-section"><h2 class="proto-section-title">คำถามตัวอย่าง</h2><div class="proto-question-list">${DATA.aiScripts.questions.map((question) => `<button class="proto-question-chip" data-proto-question="${esc(question)}" ${contextConfirmed ? "" : "disabled"}>${esc(question)}</button>`).join("")}</div></section>
-      <section class="proto-section proto-chat-section" aria-label="บทสนทนา"><div class="proto-chat" aria-live="polite">${chat || `<p class="proto-empty">ยืนยันบริบท แล้วเลือกคำถามตัวอย่างเพื่อเริ่มต้น</p>`}</div>${renderFooter()}</section>
+    return `<div class="proto-pane proto-ai-pane"><section class="proto-section"><h2 class="proto-section-title">ถามเรื่อง${esc(view.source.name)}</h2><p class="proto-copy">${esc(context)}</p><div class="proto-wrap"><button class="proto-button proto-button-primary proto-pill-button" data-proto-action="ai-confirm">ถูกต้อง</button><button class="proto-button proto-button-neutral proto-pill-button" data-proto-action="switch-parcel">เปลี่ยนแปลง</button>${contextConfirmed ? `<span class="proto-status-pill proto-tag-ok">พร้อมถาม</span>` : ""}</div><p class="proto-hint">คำตอบในหน้านี้เป็นตัวอย่าง ถ้าอยากถามจริง ใช้เมนู “ถาม-ตอบ AI” ใน LINE</p></section>
+      <section class="proto-section"><h2 class="proto-section-title">เลือกคำถาม ${sampleTag}</h2><div class="proto-question-list">${DATA.aiScripts.questions.map((question) => `<button class="proto-question-chip" data-proto-question="${esc(question)}" ${contextConfirmed ? "" : "disabled"}>${esc(question)}</button>`).join("")}</div></section>
+      <section class="proto-section proto-chat-section" aria-label="บทสนทนา"><div class="proto-chat" aria-live="polite">${chat || `<p class="proto-empty">กด “ถูกต้อง” แล้วเลือกคำถาม</p>`}</div>${renderFooter()}</section>
       <div class="proto-composer"><label class="proto-photo-control" aria-label="ถ่ายหรือเลือกภาพอาการพืช">${icon("camera")}<input class="proto-photo-input" type="file" accept="image/*" aria-label="ถ่ายหรือเลือกภาพอาการพืช"></label><input class="proto-ai-input" aria-label="พิมพ์คำถาม" placeholder="พิมพ์คำถาม" ${contextConfirmed ? "" : "disabled"}><button class="proto-send-button" data-proto-action="ai-send" aria-label="ส่ง" ${contextConfirmed ? "" : "disabled"}>${icon("send")}</button></div></div>`;
   }
 
@@ -617,7 +611,7 @@
 
   function waterText(view) {
     const { confirmed, access } = view.water;
-    return !confirmed ? "รอยืนยัน" : access === "yes" ? "ยืนยันว่าเข้าถึงน้ำเสริมได้" : access === "no" ? "ยืนยันว่าไม่มีน้ำเสริม" : "ยังไม่แน่ใจ";
+    return !confirmed ? (view.water.confirmedAt ? "ยังไม่แน่ใจ" : "ยังไม่ได้ตอบ") : access === "yes" ? "มีน้ำเสริม" : access === "no" ? "ใช้น้ำฝนอย่างเดียว" : "ยังไม่แน่ใจ";
   }
 
   function showToast(message) {
@@ -655,7 +649,7 @@
       const view = viewFor(parcel);
       const selected = selectedId === parcel.id;
       const statusClass = view.cycle.status === "harvested" ? "proto-tag-ok" : "proto-tag-pending";
-      const detail = [view.supported ? cropName(view.crop) : parcel.cropLabel, view.supported ? view.varietyLabel : "", parcel.areaText].filter(Boolean).join(" · ");
+      const detail = [view.supported ? `${cropName(view.crop)} ${PARCELS.varietyText(view.varietyLabel)}` : parcel.cropLabel, parcel.areaText].filter(Boolean).join(" · ");
       return `<button class="proto-parcel-choice" data-proto-parcel="${esc(parcel.id)}" ${selected ? 'aria-current="true"' : ""}><span class="proto-row-icon">${icon("parcels")}</span><span class="proto-parcel-copy"><strong>${esc(parcel.name)}</strong><small>${esc(detail)}</small></span><span class="proto-status-pill ${statusClass}">${esc(statusText(view))}</span><span class="proto-selected-check">${selected ? icon("confirm") : ""}</span></button>`;
     }).join("");
     openOverlay("เลือกแปลง", body);
@@ -668,10 +662,10 @@
       <button class="proto-menu-item" data-proto-action="survey"><span class="proto-row-icon">${icon("survey")}</span><span class="proto-menu-copy"><strong>แบบประเมิน</strong></span></button>
       <div class="proto-menu-divider" role="separator"></div>
       <button class="proto-menu-item" data-proto-action="sim-date"><span class="proto-row-icon">${icon("calendar")}</span><span class="proto-menu-copy"><strong>วันที่จำลอง</strong><small>${state.simulatedDate ? esc(thaiDate(state.simulatedDate)) : "ใช้วันที่จริง"}</small></span></button>
-      <button class="proto-menu-item" data-proto-action="live-refresh"><span class="proto-row-icon">${icon("redo")}</span><span class="proto-menu-copy"><strong>โหลดข้อมูลจริงใหม่</strong><small>ล้างข้อมูลพยากรณ์ ฝนย้อนหลัง และราคา</small></span></button>
-      <button class="proto-menu-item" data-proto-action="live-sources"><span class="proto-row-icon">${icon("layers")}</span><span class="proto-menu-copy"><strong>แหล่งข้อมูล</strong><small>${anyRealData() ? "มีข้อมูลจริงบางส่วน" : "ตอนนี้ใช้ข้อมูลสาธิต"}</small></span></button>
-      <button class="proto-menu-item" data-proto-action="degraded" aria-pressed="${state.degraded}"><span class="proto-row-icon proto-is-warn">${icon("warn")}</span><span class="proto-menu-copy"><strong>จำลองบริการขัดข้อง</strong></span><span class="proto-switch-state">${state.degraded ? "เปิด" : "ปิด"}</span><span class="proto-switch-track" aria-hidden="true"></span></button>
-      <button class="proto-menu-item" data-proto-action="about"><span class="proto-row-icon">${icon("info")}</span><span class="proto-menu-copy"><strong>เกี่ยวกับต้นแบบนี้</strong></span></button>
+      <button class="proto-menu-item" data-proto-action="live-refresh"><span class="proto-row-icon">${icon("redo")}</span><span class="proto-menu-copy"><strong>ดึงข้อมูลใหม่</strong><small>พยากรณ์ฝน ฝนย้อนหลัง และราคา</small></span></button>
+      <button class="proto-menu-item" data-proto-action="live-sources"><span class="proto-row-icon">${icon("layers")}</span><span class="proto-menu-copy"><strong>แหล่งข้อมูล</strong><small>ดูว่าตัวเลขแต่ละอย่างมาจากไหน</small></span></button>
+      <button class="proto-menu-item" data-proto-action="degraded" aria-pressed="${state.degraded}"><span class="proto-row-icon proto-is-warn">${icon("warn")}</span><span class="proto-menu-copy"><strong>จำลองว่าดึงข้อมูลไม่ได้</strong></span><span class="proto-switch-state">${state.degraded ? "เปิด" : "ปิด"}</span><span class="proto-switch-track" aria-hidden="true"></span></button>
+      <button class="proto-menu-item" data-proto-action="about"><span class="proto-row-icon">${icon("info")}</span><span class="proto-menu-copy"><strong>เกี่ยวกับหน้านี้</strong></span></button>
     </div>`;
     openOverlay("เมนู", body);
   }
@@ -847,20 +841,20 @@
     const commodity = marketCommodity || commodityFor(currentView());
     const statusLabel = (result) => !result ? ["กำลังโหลด", "proto-tag-pending"]
       : result.status === "live" ? ["ข้อมูลจริง", "proto-tag-ok"]
-        : result.status === "cached" ? ["ข้อมูลจริง (แคช)", "proto-tag-ok"]
-          : result.status === "snapshot" ? ["ข้อมูลจริง (ไฟล์ที่ดึงไว้)", "proto-tag-ok"] : ["ข้อมูลสาธิต", "proto-tag-pending"];
+        : result.status === "cached" ? ["ข้อมูลจริง (ดึงไว้ก่อนหน้านี้)", "proto-tag-ok"]
+          : result.status === "snapshot" ? ["ข้อมูลจริง (ดึงไว้ก่อนหน้านี้)", "proto-tag-ok"] : [result.data?.length === 0 ? "ยังไม่มีข้อมูล" : "ตัวอย่าง", "proto-tag-pending"];
     const rows = [
       ["พยากรณ์ฝน 3 วัน", liveForecast(parcel), "Open-Meteo · CC BY 4.0 · ใช้ได้เฉพาะงานไม่เชิงพาณิชย์", "https://open-meteo.com/"],
       ["ฝนรายวันย้อนหลัง 2559–2568", liveHistory(parcel), "NASA POWER · กริดราว 50 กม.", "https://power.larc.nasa.gov/"],
-      [`ราคา ${DATA.prices[commodity]?.label || ""}`, livePrices(commodity), "สศก. · ราคาเฉลี่ยทั้งประเทศ · CC BY-NC · เบราว์เซอร์เรียก API ตรงไม่ได้ จึงใช้ไฟล์ที่ดึงไว้", "https://catalog.oae.go.th/"],
-      ["ราคารายจุดรับซื้อ", liveMarkets(commodity), commodity === "maize_feed" ? "สศก. · ราคารายวัน · CC BY-NC" : "มีเฉพาะข้าวโพดเลี้ยงสัตว์ · สินค้านี้ใช้ข้อมูลสาธิต", "https://catalog.oae.go.th/"],
-      ["เกณฑ์ปฏิทินปลูก", { status: "reference" }, "กรมการข้าว · กรมวิชาการเกษตร · ค่าตั้งต้น รอผู้เชี่ยวชาญยืนยัน", "https://rkb.ricethailand.go.th/"],
+      [`ราคา ${DATA.prices[commodity]?.label || ""}`, livePrices(commodity), "สศก. · ราคาเฉลี่ยทั้งประเทศ · CC BY-NC · ไม่ได้อัปเดตเองทุกวัน", "https://catalog.oae.go.th/"],
+      ["ราคารายจุดรับซื้อ", liveMarkets(commodity), commodity === "maize_feed" ? "สศก. · ราคารายวัน · CC BY-NC" : "ตอนนี้มีเฉพาะข้าวโพดเลี้ยงสัตว์", "https://catalog.oae.go.th/"],
+      ["อายุพันธุ์และช่วงปลูก", { status: "reference" }, "กรมการข้าว · กรมวิชาการเกษตร · ผู้เชี่ยวชาญยังไม่ได้ตรวจ", "https://rkb.ricethailand.go.th/"],
     ];
     const body = `<div class="proto-source-list">${rows.map(([title, result, note, url]) => {
       const [label, className] = result?.status === "reference" ? ["เอกสารหน่วยงาน", "proto-tag-neutral"] : statusLabel(result);
       const fetched = result?.fetchedAt ? ` · ดึงข้อมูล ${esc(thaiTime(result.fetchedAt))}` : "";
       return `<div class="proto-source-row" data-proto-source-row><div class="proto-source-head"><strong>${esc(title)}</strong><span class="proto-status-pill ${className}">${label}</span></div><small>${esc(note)}${fetched}</small><a class="proto-source-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace(/^https:\/\//, "").replace(/\/$/, ""))}</a></div>`;
-    }).join("")}</div><p class="proto-hint">แผนที่ แปลง และแผนปลูก มาจากระบบของแอป</p>`;
+    }).join("")}</div><p class="proto-hint">แผนที่ แปลง และแผนปลูก เป็นข้อมูลที่คุณบันทึกในแอป</p>`;
     openOverlay("แหล่งข้อมูล", body);
   }
 
@@ -878,7 +872,7 @@
       <div class="proto-water-when-yes"><fieldset class="proto-fieldset"><legend>2. ใช้ได้ช่วงเดือนไหน</legend><div class="proto-inline-fields"><label class="proto-field">ตั้งแต่<select name="fromMonth"><option value="">เลือกเดือน</option>${months.map((month, i) => `<option value="${i + 1}" ${Number(water.fromMonth) === i + 1 ? "selected" : ""}>${month}</option>`).join("")}</select></label><label class="proto-field">ถึง<select name="toMonth"><option value="">เลือกเดือน</option>${months.map((month, i) => `<option value="${i + 1}" ${Number(water.toMonth) === i + 1 ? "selected" : ""}>${month}</option>`).join("")}</select></label></div></fieldset>
       <label class="proto-field">3. มีรอบส่งน้ำ หรือต้องสูบน้ำไหม<textarea name="waterLimits" placeholder="เช่น ชลประทานปล่อยทุก 7 วัน, ต้องสูบจากลำห้วย">${esc(water.limits || "")}</textarea></label></div>
       <fieldset class="proto-fieldset"><legend>ใครเป็นคนบอกข้อมูลนี้</legend><div class="proto-choice-list">${roles.map((role) => `<label class="proto-choice"><input type="radio" name="confirmedByRole" value="${role}" ${currentRole === role ? "checked" : ""}>${role}</label>`).join("")}</div><label class="proto-field">ชื่อ<input name="confirmedByName" value="${esc(water.confirmedBy?.name || "")}" placeholder="เช่น ลุงสม"></label></fieldset>
-      <p class="proto-hint">ตอบ “ไม่แน่ใจ” ได้ ระบบจะยังไม่สรุปว่าน้ำพอ และขึ้นว่ารอยืนยัน</p></div>`;
+      <p class="proto-hint">ไม่แน่ใจก็ตอบได้ กลับมาแก้ทีหลังได้</p></div>`;
     openOverlay("แปลงนี้มีน้ำใช้ไหม", body, { footer: `<button class="proto-button proto-button-primary" data-proto-action="water-save">บันทึกคำตอบเรื่องน้ำ</button>` });
   }
 
@@ -911,7 +905,7 @@
 
   function scriptedAnswer(question, view) {
     const answer = DATA.aiScripts.answers[question];
-    if (!answer) return "ต้นแบบนี้ตอบได้เฉพาะคำถามตัวอย่างด้านบน";
+    if (!answer) return "ตอนนี้ตอบได้เฉพาะคำถามที่ให้เลือกด้านบน";
     return answer
       .replace(/\{crop\}/g, view.crop === "maize" ? "ข้าวโพดเลี้ยงสัตว์" : view.crop === "rice" ? "ข้าว" : view.source.cropLabel)
       .replace(/\{variety\}/g, view.varietyLabel)
@@ -937,7 +931,7 @@
 
   function profitStatusHtml(view) {
     const id = view.source.id;
-    if (view.unanswered) return `<span class="proto-hint">ยังไม่บันทึกตัวเลขนี้ · ตอบก่อนว่าแปลงนี้ปลูกแล้วหรือยัง</span><button class="proto-link-button" data-proto-action="profit-answer">ไปตอบ</button>`;
+    if (view.unanswered) return `<span class="proto-hint">ยังไม่ได้บันทึก ไปที่แผนปลูก แล้วตอบก่อนว่าปลูกหรือยัง</span><button class="proto-link-button" data-proto-action="profit-answer">ไปตอบ</button>`;
     if (!profitDrafts.has(id) && profitStatus.get(id) !== "saved") return "";
     if (state.simulatedDate) return `<span class="proto-hint">ยังไม่ได้บันทึก · ${SIM_BLOCKED}</span>`;
     const status = profitStatus.get(id);
@@ -1056,36 +1050,36 @@
       resetLive();
       closeOverlay();
       render();
-      showToast("กำลังโหลดข้อมูลจริงใหม่");
+      showToast("กำลังดึงข้อมูลใหม่");
       return;
     }
-    if (action === "about") return openOverlay("เกี่ยวกับต้นแบบนี้", `<p class="proto-copy">หน้านี้ใช้แผนที่ แปลง และบัญชีจริงของแอป แผนปลูก งานในแปลง และผลผลิตบันทึกกับบัญชีของคุณ</p><ul class="proto-about-list"><li>แหล่งข้อมูลฝนภายนอกได้รับตำแหน่งแปลงโดยประมาณ (ราว 1 กม.) ไม่ได้รับชื่อหรือข้อมูลส่วนตัว</li><li>เกณฑ์ปลูกยังไม่ผ่านผู้เชี่ยวชาญ</li><li>คำตอบในหน้า “ถาม” เป็นตัวอย่าง</li><li>ปุ่มส่งต่อเจ้าหน้าที่และการแจ้งเตือนทาง LINE ยังไม่ส่งจริง</li></ul>`);
+    if (action === "about") return openOverlay("เกี่ยวกับหน้านี้", `<p class="proto-copy">แปลงและบัญชีในหน้านี้เป็นของคุณจริง แผนปลูก งานในแปลง และผลผลิตที่บันทึก จะเก็บไว้ในบัญชีของคุณ</p><ul class="proto-about-list"><li>ตอนดึงข้อมูลฝน เราส่งตำแหน่งแปลงคร่าว ๆ (ราว 1 กม.) ไปที่เว็บพยากรณ์ ไม่ส่งชื่อหรือข้อมูลส่วนตัว</li><li>คำแนะนำเรื่องปลูกเป็นคำแนะนำเบื้องต้น ผู้เชี่ยวชาญยังไม่ได้ตรวจ</li><li>คำตอบในหน้า “ถาม” เป็นตัวอย่าง</li><li>ปุ่มส่งต่อเจ้าหน้าที่และการเตือนทาง LINE ยังไม่ส่งจริง</li></ul>`);
     if (action === "market-price") { flushProfit(); marketMode = "price"; marketParcelId = null; marketCommodity = null; render(); return; }
     if (action === "market-calc") { marketMode = "profit"; marketParcelId = currentParcel()?.id || null; render(); return; }
     if (action === "market-point") { setMarketSelection(button); return; }
     if (action === "ai-confirm") {
       aiConfirmed.add(currentParcel().id);
       render();
-      showToast("ยืนยันบริบทแล้ว · คำตอบเป็นสคริปต์ตัวอย่าง");
+      showToast("เลือกคำถามได้เลย");
       return;
     }
     if (action === "ai-send") {
-      if (!aiConfirmed.has(currentParcel()?.id)) return showToast("กรุณายืนยันบริบทก่อน");
+      if (!aiConfirmed.has(currentParcel()?.id)) return showToast("ดูข้อมูลแปลงด้านบน แล้วกด “ถูกต้อง” ก่อนถาม");
       const input = app.querySelector(".proto-ai-input");
       const text = input?.value.trim();
       if (!text) return showToast("พิมพ์คำถามก่อนส่ง");
-      chatMessages.push({ user: true, text }, { text: "ต้นแบบนี้ตอบได้เฉพาะคำถามตัวอย่างด้านบน", confidence: "คำตอบสคริปต์ · เกณฑ์สาธิต v0.1" });
+      chatMessages.push({ user: true, text }, { text: "ตอนนี้ตอบได้เฉพาะคำถามที่ให้เลือกด้านบน", confidence: "คำตอบตัวอย่าง" });
       render();
       return;
     }
     if (action === "photo-answer") {
       const symptom = overlay.querySelector('[name="photoSymptom"]')?.value || "อาการที่บันทึก";
-      chatMessages.push({ text: `บันทึกตัวอย่างอาการแล้ว (${symptom}) · ควรสอบถามผู้เชี่ยวชาญ`, confidence: "คำตอบสคริปต์ · เกณฑ์สาธิต v0.1", sources: DATA.aiScripts.sources });
+      chatMessages.push({ text: `บันทึกตัวอย่างอาการแล้ว (${symptom}) · ให้เจ้าหน้าที่เกษตรช่วยดูอีกครั้ง`, confidence: "คำตอบตัวอย่าง", sources: DATA.aiScripts.sources });
       closeOverlay();
       render();
       return;
     }
-    if (action === "forward-officer") return showToast("ต้นแบบ — ยังไม่ส่งจริง");
+    if (action === "forward-officer") return showToast("ยังส่งให้เจ้าหน้าที่จริงไม่ได้");
   }
 
   function saveWaterForm(button) {
@@ -1102,7 +1096,7 @@
       confirmedAt: LOGIC.dateIso(today()),
     };
     const parcel = currentParcel();
-    void runSave(button, () => saveCycle(parcel, (cycle) => ({ ...cycle, water })), water.confirmed ? "บันทึกคำตอบเรื่องน้ำแล้ว" : "บันทึกแล้ว ยังรอยืนยันเรื่องน้ำ");
+    void runSave(button, () => saveCycle(parcel, (cycle) => ({ ...cycle, water })), water.confirmed ? "บันทึกคำตอบเรื่องน้ำแล้ว" : "บันทึกแล้ว รู้เรื่องน้ำเมื่อไรกลับมาแก้ได้");
   }
 
   function updateEstimate(target) {
@@ -1144,7 +1138,7 @@
     if (question && !question.disabled) {
       const text = question.dataset.protoQuestion;
       const answer = scriptedAnswer(text, currentView());
-      chatMessages.push({ user: true, text }, { text: `${answer} · ข้อมูลนี้อ้างอิงบริบทแปลงที่เลือก`, confidence: DATA.aiScripts.confidence, sources: DATA.aiScripts.sources });
+      chatMessages.push({ user: true, text }, { text: `${answer}`, confidence: DATA.aiScripts.confidence, sources: DATA.aiScripts.sources });
       render();
       return;
     }
@@ -1203,7 +1197,12 @@
   new MutationObserver(updateTabBar).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   window.addEventListener("resize", updateTabBar);
   window.addEventListener("pagehide", flushProfit);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) flushProfit(); });
+  let shownDay = LOGIC.dateIso(new Date());
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return flushProfit();
+    const day = LOGIC.dateIso(new Date());
+    if (day !== shownDay) { shownDay = day; scheduleRender(); }
+  });
 
   // LIFF still needs the address as it is until login has settled, so the hash is read and written only after that.
   function onLoginSettled(next) {
