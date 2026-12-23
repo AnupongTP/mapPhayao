@@ -53,6 +53,31 @@
     return cycle?.plantedDate || null;
   }
 
+  function harvestDateFor(varietyId, plantedDate, { logic, data }) {
+    const stages = varietyId && plantedDate ? logic.computeStages(varietyId, plantedDate, data) : null;
+    return stages && !stages.tooLate ? logic.dateIso(stages.harvest) : null;
+  }
+
+  // A round answered "ปลูกแล้ว" follows the date, crop and variety of the parcel on the map.
+  // Also used by the server's LINE warnings.
+  function followParcel(parcel, cycle, { logic, data, today }) {
+    if (cycle.status === "planted" && cycle.plantedDateSource === "parcel" && parcel.crop && (cycle.crop !== parcel.crop || cycle.varietyName !== parcel.varietyName)) {
+      const sameCrop = cycle.crop === parcel.crop;
+      cycle = { ...cycle, crop: parcel.crop, varietyName: parcel.varietyName, calcVariety: parcel.varietyId, plan: null, method: sameCrop ? cycle.method : parcel.method, estimate: sameCrop ? cycle.estimate : null };
+      cycle.harvestDate = harvestDateFor(cycle.calcVariety, cycle.plantedDate, { logic, data });
+    }
+    const plantedDate = effectivePlantedDate(parcel, cycle, today);
+    if (plantedDate === cycle.plantedDate) return cycle;
+    return { ...cycle, plantedDate, harvestDate: harvestDateFor(cycle.plan?.variety || cycle.calcVariety || parcel.varietyId, plantedDate, { logic, data }) };
+  }
+
+  function cropView(parcel, cycle, data) {
+    const crop = cycle.plan?.crop || cycle.crop || parcel.crop;
+    const wanted = cycle.plan?.variety || cycle.calcVariety || (crop === parcel.crop ? parcel.varietyId : null);
+    const water = { confirmed: false, access: "unsure", fromMonth: null, toMonth: null, limits: "", ...(cycle.water || {}), ...parcel.water };
+    return { cycle, crop, varietyId: data.varieties[wanted] ? wanted : null, water };
+  }
+
   let settled = false;
   let state = { login: "connecting", userId: null, parcels: [], stale: false };
   const getState = () => ({ ...state, parcels: state.parcels.slice() });
@@ -80,5 +105,5 @@
     return mode.initialize().then(settle, () => { settled = true; state = { ...state, login: "signed-out" }; onLoginSettled(getState()); });
   }
 
-  return { toTabParcel, matchVariety, effectivePlantedDate, start, getState };
+  return { toTabParcel, matchVariety, effectivePlantedDate, harvestDateFor, followParcel, cropView, start, getState };
 });

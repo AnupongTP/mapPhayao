@@ -11,6 +11,14 @@ const healthRoutes = require("./routes/healthRoutes");
 const pgConnectRoutes = require("./routes/pgConnectRoutes");
 const parcelRoutes = require("./routes/parcelRoutes");
 const { createPlanningRoutes } = require("./routes/planningRoutes");
+const { createAskRoutes } = require("./routes/askRoutes");
+const { createAskService } = require("./services/askService");
+const { createAskStore } = require("./services/askStore");
+const { createAskPhotos, createAskPhotoCleaner } = require("./services/askPhotos");
+const { createLineAlerts } = require("./services/lineAlertService");
+const { createLineAlertStore } = require("./services/lineAlertStore");
+const { createHermesClient } = require("./services/hermesClient");
+const database = require("./config/database");
 const riceSuitabilityRoutes = require("./routes/riceSuitabilityRoutes");
 const locationReportRoutes = require("./routes/locationReportRoutes");
 const exploreRoutes = require("./routes/exploreRoutes");
@@ -77,6 +85,15 @@ const activeParcelRoutes = dependencies.lineTokenService || dependencies.googleI
   : parcelRoutes;
 app.use("/api/parcels", activeParcelRoutes);
 app.use("/api/planning", createPlanningRoutes({ lineTokenService: dependencies.lineTokenService }));
+const askStore = createAskStore(database);
+app.use("/api/ask", createAskRoutes({
+  lineTokenService: dependencies.lineTokenService,
+  service: dependencies.askService || createAskService({
+    store: askStore,
+    photos: createAskPhotos({ store: askStore, google: activeParcelRoutes.googleIntegration }),
+    hermes: createHermesClient({ url: process.env.HERMES_API_URL, key: process.env.HERMES_API_KEY, route: process.env.HERMES_MODEL_ROUTE }),
+  }),
+}));
 app.use("/api/line", dependencies.lineController
   ? lineRoutes.createLineRoutes(dependencies.lineController)
   : lineRoutes);
@@ -120,12 +137,19 @@ if (require.main === module) {
   const { createParcelCleanupWorker } = require("./services/parcelCleanupWorker");
   const photoOperations = require("./services/parcelPhotoEditService");
   const cleanupWorker = createParcelCleanupWorker({ google: parcelRoutes.googleIntegration, photoOperations });
+  const askPhotoCleaner = createAskPhotoCleaner({ store: createAskStore(database), google: parcelRoutes.googleIntegration });
+  const lineAlerts = createLineAlerts({ store: createLineAlertStore(database), loadPlanning: require("./services/planningService").loadPlanning,
+    listParcels: (userId) => require("./services/parcelService").listOwnedParcels(userId, { limit: 500 }), pushMessage: require("./services/lineMessagingService").pushMessage });
   const server = createApp().listen(port, () => {
     console.log(`Server is running on port ${port}`);
     cleanupWorker.start();
+    askPhotoCleaner.start();
+    lineAlerts.start();
   });
   const shutdown = () => {
     cleanupWorker.stop();
+    askPhotoCleaner.stop();
+    lineAlerts.stop();
     server.close();
   };
   process.once("SIGINT", shutdown);

@@ -34,10 +34,20 @@
   const STORE = window.ProtoStore;
   const BRIDGE = window.ProtoBridge;
   const UI_KEY = "farmtech.tabs.ui.v1";
+  const ASK_NOTICE_KEY = "farmtech.ask.notice.v1";
+  const ASK = window.ProtoAsk.createAsk({
+    apiBaseUrl: () => window.AppConfig.apiBaseUrl,
+    getToken: () => window.MapLiffMode.getCurrentIdToken(),
+    fetch: (...args) => window.fetch(...args),
+    prepareFile: (file) => window.MapParcelPhotoProcessing.prepareFile(file),
+    onChange: () => refreshAsk(),
+    newId: () => window.crypto.randomUUID(),
+    objectUrls: window.URL,
+  });
   const SAVE_FAILED = "บันทึกไม่สำเร็จ ลองอีกครั้ง";
   const SAVE_CONFLICT = "มีการแก้จากอีกเครื่องไปแล้ว นี่คือข้อมูลล่าสุด";
   const SIM_BLOCKED = "ออกจากวันที่จำลองก่อนบันทึก";
-  const DEFAULT_SETTINGS = { alerts: { A1: true, A2: true, A3: true, A4: true, forecast: true }, quietHours: true, channel: "line" };
+  const DEFAULT_SETTINGS = { alerts: { A1: true, A2: true, A3: true, A4: true, forecast: true }, quietHours: true, sendTo: "app" };
   // The browser keeps display choices only. Plans and field work live in the database.
   const state = { selectedParcelId: null, simulatedDate: null, degraded: false, ...readUi() };
   let session = BRIDGE.getState();
@@ -50,8 +60,14 @@
   let marketParcelId = null;
   let marketCommodity = null;
   let marketSelectedIndex = 11;
-  let chatMessages = [];
-  let photoUrl = null;
+  let askGeneral = false;
+  let askDraft = "";
+  let askShownKey = null;
+  const askDrawn = new WeakMap();
+  let askShownMessages = null;
+  // Old photos are fetched only when they come into view.
+  const askPhotoWatcher = new IntersectionObserver((entries) => entries.filter((entry) => entry.isIntersecting)
+    .forEach(({ target }) => { askPhotoWatcher.unobserve(target); void ASK.loadPhoto(target.dataset.askPhotoWait); }), { rootMargin: "200px" });
   let route = { tab: "map" };
   let lastRenderKey = "";
   let planController = null;
@@ -60,7 +76,6 @@
   let surveySummaryOpen = false;
   let surveyAnswers = {};
   let accountProfile = null;
-  const aiConfirmed = new Set();
   const profitDrafts = new Map();
   const profitStatus = new Map();
   let profitTimer = null;
@@ -101,10 +116,8 @@
     return { ...DEFAULT_SETTINGS, ...saved, alerts: { ...DEFAULT_SETTINGS.alerts, ...(saved.alerts || {}) } };
   };
 
-  function harvestDateFor(varietyId, plantedDate) {
-    const stages = varietyId && plantedDate ? LOGIC.computeStages(varietyId, plantedDate, DATA) : null;
-    return stages && !stages.tooLate ? LOGIC.dateIso(stages.harvest) : null;
-  }
+  const harvestDateFor = (varietyId, plantedDate) => BRIDGE.harvestDateFor(varietyId, plantedDate, { logic: LOGIC, data: DATA });
+  const followParcel = (parcel, cycle) => BRIDGE.followParcel(parcel, cycle, { logic: LOGIC, data: DATA, today: realTodayIso() });
 
   // What a parcel looks like before anything about it has been saved.
   function startingCycle(parcel) {
@@ -117,26 +130,11 @@
     return { ...cycle, status: "planned", plan: { crop: parcel.crop, variety: parcel.varietyId, method: parcel.method, A: parcel.plantingDate, B: null, selected: "A" } };
   }
 
-  // A round answered "ปลูกแล้ว" follows the date, crop and variety of the parcel on the map.
-  function followParcel(parcel, cycle) {
-    if (cycle.status === "planted" && cycle.plantedDateSource === "parcel" && parcel.crop && (cycle.crop !== parcel.crop || cycle.varietyName !== parcel.varietyName)) {
-      const sameCrop = cycle.crop === parcel.crop;
-      cycle = { ...cycle, crop: parcel.crop, varietyName: parcel.varietyName, calcVariety: parcel.varietyId, plan: null, method: sameCrop ? cycle.method : parcel.method, estimate: sameCrop ? cycle.estimate : null };
-      cycle.harvestDate = harvestDateFor(cycle.calcVariety, cycle.plantedDate);
-    }
-    const plantedDate = BRIDGE.effectivePlantedDate(parcel, cycle, realTodayIso());
-    if (plantedDate === cycle.plantedDate) return cycle;
-    return { ...cycle, plantedDate, harvestDate: harvestDateFor(cycle.plan?.variety || cycle.calcVariety || parcel.varietyId, plantedDate) };
-  }
-
   function viewFor(parcel) {
     if (!parcel) return null;
     const saved = STORE.cycleFor(parcel.id);
     const cycle = saved ? followParcel(parcel, saved) : startingCycle(parcel);
-    const crop = cycle.plan?.crop || cycle.crop || parcel.crop;
-    const wanted = cycle.plan?.variety || cycle.calcVariety || (crop === parcel.crop ? parcel.varietyId : null);
-    const varietyId = DATA.varieties[wanted] ? wanted : null;
-    const water = { confirmed: false, access: "unsure", fromMonth: null, toMonth: null, limits: "", ...(cycle.water || {}), ...parcel.water };
+    const { crop, varietyId, water } = BRIDGE.cropView(parcel, cycle, DATA);
     return {
       source: parcel, saved: Boolean(saved), crop, varietyId, water,
       supported: Boolean(crop),
@@ -303,19 +301,23 @@
     planController?.forget();
     profitDrafts.clear();
     profitStatus.clear();
-    aiConfirmed.clear();
-    chatMessages = [];
+    ASK.reset();
+    askGeneral = false;
+    askDraft = "";
     marketParcelId = null;
     marketCommodity = null;
     accountProfile = null;
     surveyAnswers = {};
-    clearPhotoPreview();
     if (!overlay.hidden) closeOverlay();
   }
 
   function onSession(next) {
-    if (next.userId !== session.userId) clearUserData();
+    const changed = next.userId !== session.userId;
+    const leaving = changed && session.userId;
+    if (changed) clearUserData();
     session = next;
+    // scheduleRender waits while someone types; the previous person's page must not.
+    if (leaving) render();
     if (session.userId && STORE.getStatus() === "idle") { void loadPlans(); return; }
     scheduleRender();
   }
@@ -341,7 +343,7 @@
   function open(next) {
     flushProfit();
     if (!overlay.hidden) closeOverlay();
-    if (next.tab !== "ask") clearPhotoPreview();
+    if (next.tab !== "ask") { ASK.close(); askShownKey = null; }
     route = next;
     if (route.parcelId && route.parcelId !== state.selectedParcelId) marketCommodity = null;
     if (route.parcelId) { state.selectedParcelId = route.parcelId; marketParcelId = route.parcelId; }
@@ -455,6 +457,10 @@
       if (route.parcelId) planController.renderParcel(host, route.parcelId); else planController.renderList(host);
     }
     if (activeTab === "price" && marketMode === "profit") refreshProfitOutputs();
+    if (activeTab === "ask") {
+      if (session.login === "signed-in") void ASK.open(askKey());
+      refreshAsk();
+    }
     if (keepScroll) { const main = app.querySelector("#proto-main"); if (main) main.scrollTop = keepScroll; }
     coverMap(!mapScreen);
     updateTabBar();
@@ -582,17 +588,88 @@
     if (selected) selected.textContent = `ราคาเฉลี่ยเดือน ${button.dataset.chartMonth} · ${thaiNumber(button.dataset.chartValue)} บาท/ตัน`;
   }
 
+  // --- Ask ---
+
+  const askKey = () => (!askGeneral && currentParcel()?.id) || "general";
+  function askSuggestions() {
+    const view = askKey() === "general" ? null : currentView();
+    return window.ProtoAsk.suggestionsFor({ crop: view?.crop, stage: view && stageIndex(view) });
+  }
+  const askHelpers = () => ({ esc, icon, now: Date.now(), suggestions: askSuggestions() });
+
   function renderAi(view) {
-    const blocked = gate();
-    if (blocked) return `<div class="proto-pane">${blocked}</div>`;
-    const contextConfirmed = aiConfirmed.has(view.source.id);
-    const context = view.supported ? `${cropName(view.crop)} ${PARCELS.varietyText(view.varietyLabel)} · ${plantingText(view)} · ระยะ${stageText(view)} · น้ำ: ${waterText(view)}`
-      : `${view.source.cropLabel} · ยังวางแผนพืชนี้ไม่ได้`;
-    const chat = chatMessages.map((message, index) => `<div class="proto-message ${message.user ? "proto-is-user" : ""}">${esc(message.text)}${message.sources ? `<div class="proto-source-list">${message.sources.map((source) => `<span class="proto-source-chip">${esc(source)}</span>`).join("")}</div>` : ""}${message.confidence ? `<p class="proto-small">${esc(message.confidence)}</p>` : ""}</div>${!message.user && index === chatMessages.length - 1 ? `<button class="proto-forward-button" data-proto-action="forward-officer">${icon("send")} ส่งต่อเจ้าหน้าที่</button>` : ""}`).join("");
-    return `<div class="proto-pane proto-ai-pane"><section class="proto-section"><h2 class="proto-section-title">ถามเรื่อง${esc(view.source.name)}</h2><p class="proto-copy">${esc(context)}</p><div class="proto-wrap"><button class="proto-button proto-button-primary proto-pill-button" data-proto-action="ai-confirm">ถูกต้อง</button><button class="proto-button proto-button-neutral proto-pill-button" data-proto-action="switch-parcel">เปลี่ยนแปลง</button>${contextConfirmed ? `<span class="proto-status-pill proto-tag-ok">พร้อมถาม</span>` : ""}</div><p class="proto-hint">คำตอบในหน้านี้เป็นตัวอย่าง ถ้าอยากถามจริง ใช้เมนู “ถาม-ตอบ AI” ใน LINE</p></section>
-      <section class="proto-section"><h2 class="proto-section-title">เลือกคำถาม ${sampleTag}</h2><div class="proto-question-list">${DATA.aiScripts.questions.map((question) => `<button class="proto-question-chip" data-proto-question="${esc(question)}" ${contextConfirmed ? "" : "disabled"}>${esc(question)}</button>`).join("")}</div></section>
-      <section class="proto-section proto-chat-section" aria-label="บทสนทนา"><div class="proto-chat" aria-live="polite">${chat || `<p class="proto-empty">กด “ถูกต้อง” แล้วเลือกคำถาม</p>`}</div>${renderFooter()}</section>
-      <div class="proto-composer"><label class="proto-photo-control" aria-label="ถ่ายหรือเลือกภาพอาการพืช">${icon("camera")}<input class="proto-photo-input" type="file" accept="image/*" aria-label="ถ่ายหรือเลือกภาพอาการพืช"></label><input class="proto-ai-input" aria-label="พิมพ์คำถาม" placeholder="พิมพ์คำถาม" ${contextConfirmed ? "" : "disabled"}><button class="proto-send-button" data-proto-action="ai-send" aria-label="ส่ง" ${contextConfirmed ? "" : "disabled"}>${icon("send")}</button></div></div>`;
+    if (session.login !== "signed-in") return `<div class="proto-pane">${gate()}</div>`;
+    const general = askKey() === "general";
+    const context = general ? "ถามเรื่องเกษตรทั่วไป ไม่ผูกกับแปลงไหน"
+      : view.supported ? `${cropName(view.crop)} ${PARCELS.varietyText(view.varietyLabel)} · ${plantingText(view)} · ระยะ${stageText(view)} · น้ำ: ${waterText(view)}` : view.source.cropLabel;
+    const options = allParcels().map((parcel) => `<option value="${esc(parcel.id)}" ${!general && parcel.id === view.source.id ? "selected" : ""}>${esc(parcel.name)}</option>`).join("");
+    const firstUse = readAskNotice() ? "" : `<p class="proto-hint" data-ask-first>คำถามและรูปภาพจะส่งให้ AI ของ FarmerAI ตอบ ห้ามพิมพ์ข้อมูลส่วนตัว</p>`;
+    return `<div class="proto-pane proto-ai-pane"><section class="proto-section"><div class="proto-ask-head"><label class="proto-field">ถามเรื่อง<select data-proto-input="ask-parcel">${options}<option value="general" ${general ? "selected" : ""}>ถามทั่วไป</option></select></label><button class="proto-icon-button" type="button" data-proto-action="ask-clear" aria-label="ล้างบทสนทนา">${icon("trash")}</button></div><p class="proto-copy">${esc(context)}</p>${firstUse}</section>
+      <section class="proto-section proto-chat-section" aria-label="บทสนทนา"><div class="proto-chat" aria-live="polite" data-ask-chat></div></section>
+      <div class="proto-composer"><div class="proto-composer-note" role="status" data-ask-notice></div><div class="proto-attachments" data-ask-attachments></div><div class="proto-composer-row"><label class="proto-photo-control" aria-label="ถ่ายหรือเลือกรูป">${icon("camera")}<input class="proto-photo-input" type="file" accept="image/*" multiple aria-label="ถ่ายหรือเลือกรูป"></label><input class="proto-ai-input" aria-label="พิมพ์คำถาม" placeholder="พิมพ์คำถาม" maxlength="1000" enterkeyhint="send" autocomplete="off" value="${esc(askDraft)}"><button class="proto-send-button" type="button" data-proto-action="ai-send" aria-label="ส่ง">${icon("send")}</button></div></div></div>`;
+  }
+
+  function readAskNotice() {
+    try { return window.localStorage.getItem(ASK_NOTICE_KEY) === "1"; } catch { return false; }
+  }
+
+  // Answers arrive while the next question is being typed, so only the changed parts are redrawn, never the input.
+  function refreshAsk() {
+    if (route.tab !== "ask") return;
+    const chat = app.querySelector("[data-ask-chat]");
+    if (!chat) return;
+    const askState = ASK.getState();
+    const main = app.querySelector("#proto-main");
+    const nearEnd = chat.dataset.count !== undefined && main.scrollHeight - main.scrollTop - main.clientHeight < 120;
+    const put = (node, html) => { if (askDrawn.get(node) === html) return false; askDrawn.set(node, html); node.innerHTML = html; return true; };
+    const first = askState.status === "ready" && askShownKey !== askState.key;
+    if (first) askShownKey = askState.key;
+    const grew = chat.dataset.count !== undefined && Number(chat.dataset.count) < askState.messages.length;
+    const changed = put(chat, window.ProtoAsk.chatHtml(askState, askHelpers()));
+    chat.dataset.count = String(askState.messages.length);
+    put(app.querySelector("[data-ask-attachments]"), window.ProtoAsk.attachmentsHtml(askState, askHelpers()));
+    const low = askState.status === "ready" && askState.remaining !== null && askState.remaining <= 5 ? `วันนี้ถามได้อีก ${askState.remaining} ครั้ง` : "";
+    app.querySelector("[data-ask-notice]").textContent = askState.notice || low;
+    const ready = askState.status === "ready";
+    app.querySelector(".proto-ai-input").disabled = askState.status === "closed";
+    app.querySelector(".proto-photo-input").disabled = !ready || askState.sending;
+    app.querySelector('[data-proto-action="ai-send"]').disabled = !ready || askState.sending || askState.pending;
+    app.querySelector('[data-proto-action="ask-clear"]').hidden = !ready || !askState.messages.length;
+    chat.querySelectorAll("[data-ask-retry]").forEach((node) => { node.disabled = askState.sending || askState.pending; });
+    // A photo that finishes loading changes no message, so the reader stays put.
+    const fresh = askShownMessages !== askState.messages;
+    askShownMessages = askState.messages;
+    if (changed && fresh && (first || grew || nearEnd)) main.scrollTop = main.scrollHeight;
+    if (changed) {
+      askPhotoWatcher.disconnect();
+      chat.querySelectorAll("[data-ask-photo-wait]").forEach((node) => askPhotoWatcher.observe(node));
+    }
+  }
+
+  async function askNow(text) {
+    const { ok } = await ASK.send(text);
+    if (!ok) return false;
+    try { window.localStorage.setItem(ASK_NOTICE_KEY, "1"); } catch { /* the line simply shows again */ }
+    app.querySelector("[data-ask-first]")?.remove();
+    return true;
+  }
+
+  async function sendQuestion() {
+    const text = askDraft;
+    if (!text.trim() && !ASK.getState().photos.length) return showToast("พิมพ์คำถามหรือแนบรูปก่อน");
+    if (!await askNow(text)) return;
+    // Words typed while the question was on its way stay.
+    if (askDraft !== text) return;
+    askDraft = "";
+    const input = app.querySelector(".proto-ai-input");
+    if (input) input.value = "";
+  }
+
+  async function clearThread(button) {
+    button.disabled = true;
+    const result = await ASK.clear();
+    closeOverlay();
+    if (result.ok) showToast("ล้างแล้ว");
   }
 
   function plantingText(view) {
@@ -601,12 +678,16 @@
     return view.cycle.plantedDate ? `ปลูก ${thaiDate(view.cycle.plantedDate)}` : start ? `แผน ${thaiDate(start)}` : "ยังไม่มีแผนปลูก";
   }
 
-  function stageText(view) {
-    if (view.unanswered || !view.varietyId || (view.cycle.plantedDate && LOGIC.computeStages(view.varietyId, view.cycle.plantedDate, DATA).tooLate)) return "ยังไม่ทราบ";
+  function stageIndex(view) {
+    if (view.unanswered || !view.varietyId || (view.cycle.plantedDate && LOGIC.computeStages(view.varietyId, view.cycle.plantedDate, DATA).tooLate)) return null;
     const start = cycleStart(view.cycle) || defaultPlan().A;
     const stages = LOGIC.computeStages(view.varietyId, start, DATA);
+    return LOGIC.currentStage(view.cycle.status, stages, start, today());
+  }
+
+  function stageText(view) {
     const maize = view.crop === "maize";
-    return ["วางแผน", "ปลูก", maize ? "เจริญเติบโต" : "แตกกอ", maize ? "ออกไหม" : "ออกดอก", "เก็บเกี่ยว"][LOGIC.currentStage(view.cycle.status, stages, start, today())];
+    return ["วางแผน", "ปลูก", maize ? "เจริญเติบโต" : "แตกกอ", maize ? "ออกไหม" : "ออกดอก", "เก็บเกี่ยว"][stageIndex(view)] || "ยังไม่ทราบ";
   }
 
   function waterText(view) {
@@ -634,7 +715,6 @@
   }
 
   function closeOverlay() {
-    if (photoUrl && activeSheet === "photo") clearPhotoPreview();
     overlay.hidden = true;
     overlay.replaceChildren();
     activeSheet = null;
@@ -792,14 +872,14 @@
     const next = settings();
     const name = target.name.replace("setting-", "");
     if (name === "quiet") next.quietHours = target.checked;
-    else if (name === "channel") next.channel = target.value;
+    else if (name === "sendTo") next.sendTo = target.value;
     else next.alerts[name] = target.checked;
     const inputs = Array.from(overlay.querySelectorAll('[name^="setting-"]'));
     inputs.forEach((input) => { input.disabled = true; });
     const saved = await runSave(null, () => STORE.saveSettings(next), "บันทึกแล้ว");
     if (!saved) {
       if (target.type === "checkbox") target.checked = !target.checked;
-      else target.value = settings().channel;
+      else target.value = settings().sendTo;
     }
     inputs.forEach((input) => { input.disabled = false; });
     if (target.isConnected) target.focus();
@@ -811,7 +891,7 @@
     const rows = [
       ["A1", "น้ำอาจไม่พอช่วงออกดอก"], ["A2", "ฝนน้อยกว่าปกติ 7 วันข้างหน้า"], ["A3", "ใกล้เก็บเกี่ยว"], ["A4", "เตือนงานในแปลง"], ["forecast", "พยากรณ์ฝน"],
     ].map(([id, label]) => `<label class="proto-setting-row"><span>${esc(label)}</span><input type="checkbox" name="setting-${id}" ${current.alerts[id] !== false ? "checked" : ""}></label>`).join("");
-    const body = `<div class="proto-settings-form">${rows}<label class="proto-setting-row"><span>ไม่เตือนช่วง 21:00–06:00</span><input type="checkbox" name="setting-quiet" ${current.quietHours ? "checked" : ""}></label><label class="proto-field">ช่องทาง<select name="setting-channel"><option value="line" ${current.channel === "line" ? "selected" : ""}>LINE</option><option value="app" ${current.channel === "app" ? "selected" : ""}>ในแอปเท่านั้น</option></select></label><p class="proto-hint">ตอนนี้คำเตือนขึ้นในหน้านี้เท่านั้น ยังไม่ส่งไปที่ LINE</p></div>`;
+    const body = `<div class="proto-settings-form">${rows}<label class="proto-setting-row"><span>ไม่เตือนช่วง 21:00–06:00</span><input type="checkbox" name="setting-quiet" ${current.quietHours ? "checked" : ""}></label><label class="proto-field">ช่องทาง<select name="setting-sendTo"><option value="line" ${current.sendTo === "line" ? "selected" : ""}>LINE</option><option value="app" ${current.sendTo === "app" ? "selected" : ""}>ในแอปเท่านั้น</option></select></label><p class="proto-hint">${STORE.getExtras().lineAlerts ? "ถ้าเลือก LINE จะส่งไม่เกินวันละ 1 ข้อความ ช่วง 7 โมงเช้าถึง 6 โมงเย็น" : "ตอนนี้คำเตือนขึ้นในหน้านี้เท่านั้น ยังไม่ส่งไปที่ LINE"}</p></div>`;
     openOverlay("ตั้งค่าการแจ้งเตือน", body);
   }
 
@@ -884,11 +964,6 @@
     openOverlay("วันที่จำลอง", body, { footer: `<button class="proto-button proto-button-primary" data-proto-action="sim-date-save">ใช้วันที่นี้</button>` });
   }
 
-  function openPhotoSheet() {
-    const body = `<img class="proto-photo-preview" src="${photoUrl}" alt="ภาพตัวอย่างอาการพืช"><div class="proto-form-grid"><label class="proto-field">วันที่ถ่าย<input type="date" name="photoDate" value="${LOGIC.dateIso(today())}"></label><label class="proto-field">อาการ<textarea name="photoSymptom"></textarea></label><label class="proto-field">บริเวณที่พบ<select name="photoArea"><option>กลางแปลง</option><option>ขอบแปลง</option><option>มุมใกล้แหล่งน้ำ</option><option>ทั้งแปลง</option></select></label></div>`;
-    openOverlay("บันทึกอาการพืช", body, { kind: "photo", footer: `<button class="proto-button proto-button-primary" data-proto-action="photo-answer">ดูคำตอบตัวอย่าง</button>` });
-  }
-
   function setSimulatedDate(value) {
     flushProfit();
     planController?.forget();
@@ -896,21 +971,6 @@
     saveUi();
     closeOverlay();
     render();
-  }
-
-  function clearPhotoPreview() {
-    if (photoUrl) URL.revokeObjectURL(photoUrl);
-    photoUrl = null;
-  }
-
-  function scriptedAnswer(question, view) {
-    const answer = DATA.aiScripts.answers[question];
-    if (!answer) return "ตอนนี้ตอบได้เฉพาะคำถามที่ให้เลือกด้านบน";
-    return answer
-      .replace(/\{crop\}/g, view.crop === "maize" ? "ข้าวโพดเลี้ยงสัตว์" : view.crop === "rice" ? "ข้าว" : view.source.cropLabel)
-      .replace(/\{variety\}/g, view.varietyLabel)
-      .replace(/\{plan\}/g, plantingText(view))
-      .replace(/\{water\}/g, waterText(view));
   }
 
   function estimateFor(view) {
@@ -1053,33 +1113,15 @@
       showToast("กำลังดึงข้อมูลใหม่");
       return;
     }
-    if (action === "about") return openOverlay("เกี่ยวกับหน้านี้", `<p class="proto-copy">แปลงและบัญชีในหน้านี้เป็นของคุณจริง แผนปลูก งานในแปลง และผลผลิตที่บันทึก จะเก็บไว้ในบัญชีของคุณ</p><ul class="proto-about-list"><li>ตอนดึงข้อมูลฝน เราส่งตำแหน่งแปลงคร่าว ๆ (ราว 1 กม.) ไปที่เว็บพยากรณ์ ไม่ส่งชื่อหรือข้อมูลส่วนตัว</li><li>คำแนะนำเรื่องปลูกเป็นคำแนะนำเบื้องต้น ผู้เชี่ยวชาญยังไม่ได้ตรวจ</li><li>คำตอบในหน้า “ถาม” เป็นตัวอย่าง</li><li>ปุ่มส่งต่อเจ้าหน้าที่และการเตือนทาง LINE ยังไม่ส่งจริง</li></ul>`);
+    if (action === "about") return openOverlay("เกี่ยวกับหน้านี้", `<p class="proto-copy">แปลงและบัญชีในหน้านี้เป็นของคุณจริง แผนปลูก งานในแปลง และผลผลิตที่บันทึก จะเก็บไว้ในบัญชีของคุณ</p><ul class="proto-about-list"><li>ตอนดึงข้อมูลฝน เราส่งตำแหน่งแปลงคร่าว ๆ (ราว 1 กม.) ไปที่เว็บพยากรณ์ ไม่ส่งชื่อหรือข้อมูลส่วนตัว</li><li>คำแนะนำเรื่องปลูกเป็นคำแนะนำเบื้องต้น ผู้เชี่ยวชาญยังไม่ได้ตรวจ</li><li>หน้า “ถาม” ส่งคำถาม รูป และข้อมูลแปลง เช่น ชื่อแปลง พืช พันธุ์ วันปลูก และงานที่ทำ ให้ AI ของ OpenAI ตอบ ไม่ส่งชื่อคุณ เบอร์โทร หรือตำแหน่งแปลง</li><li>แอปเก็บข้อความถามตอบและรูปที่ส่งถามไว้ให้ย้อนดู 90 วัน แล้วลบ รูปเก็บใน Google Drive ของระบบ และอาจค้างในถังขยะต่ออีกราว 30 วัน</li><li>คำตอบจาก AI ผู้เชี่ยวชาญยังไม่ได้ตรวจ</li><li>${STORE.getExtras().lineAlerts ? "การเตือนทาง LINE ส่งเฉพาะคนที่เลือกไว้" : "การเตือนทาง LINE ยังไม่ส่งจริง"}</li></ul>`);
     if (action === "market-price") { flushProfit(); marketMode = "price"; marketParcelId = null; marketCommodity = null; render(); return; }
     if (action === "market-calc") { marketMode = "profit"; marketParcelId = currentParcel()?.id || null; render(); return; }
     if (action === "market-point") { setMarketSelection(button); return; }
-    if (action === "ai-confirm") {
-      aiConfirmed.add(currentParcel().id);
-      render();
-      showToast("เลือกคำถามได้เลย");
-      return;
-    }
-    if (action === "ai-send") {
-      if (!aiConfirmed.has(currentParcel()?.id)) return showToast("ดูข้อมูลแปลงด้านบน แล้วกด “ถูกต้อง” ก่อนถาม");
-      const input = app.querySelector(".proto-ai-input");
-      const text = input?.value.trim();
-      if (!text) return showToast("พิมพ์คำถามก่อนส่ง");
-      chatMessages.push({ user: true, text }, { text: "ตอนนี้ตอบได้เฉพาะคำถามที่ให้เลือกด้านบน", confidence: "คำตอบตัวอย่าง" });
-      render();
-      return;
-    }
-    if (action === "photo-answer") {
-      const symptom = overlay.querySelector('[name="photoSymptom"]')?.value || "อาการที่บันทึก";
-      chatMessages.push({ text: `บันทึกตัวอย่างอาการแล้ว (${symptom}) · ให้เจ้าหน้าที่เกษตรช่วยดูอีกครั้ง`, confidence: "คำตอบตัวอย่าง", sources: DATA.aiScripts.sources });
-      closeOverlay();
-      render();
-      return;
-    }
-    if (action === "forward-officer") return showToast("ยังส่งให้เจ้าหน้าที่จริงไม่ได้");
+    if (action === "ai-send") return void sendQuestion();
+    if (action === "ask-reload") return void ASK.open(askKey());
+    if (action === "ask-drop-photos") return ASK.dropReused();
+    if (action === "ask-clear") return openOverlay("ล้างบทสนทนา", `<p class="proto-copy">ลบข้อความและรูปในห้องนี้ออกจากแอป กู้คืนไม่ได้ ถังขยะของที่เก็บรูปและระบบ AI อาจยังมีสำเนาอยู่ช่วงหนึ่ง</p>`, { kind: "dialog", footer: `<button class="proto-button proto-button-neutral" data-proto-action="close-sheet">ยกเลิก</button><button class="proto-button proto-button-primary" data-proto-action="ask-clear-confirm">ล้างจากแอป</button>` });
+    if (action === "ask-clear-confirm") return void clearThread(button);
   }
 
   function saveWaterForm(button) {
@@ -1128,20 +1170,23 @@
       flushProfit();
       marketParcelId = state.selectedParcelId;
       marketCommodity = null;
-      chatMessages = [];
       closeOverlay();
       saveUi();
       render();
       return;
     }
-    const question = event.target.closest("[data-proto-question]");
-    if (question && !question.disabled) {
-      const text = question.dataset.protoQuestion;
-      const answer = scriptedAnswer(text, currentView());
-      chatMessages.push({ user: true, text }, { text: `${answer}`, confidence: DATA.aiScripts.confidence, sources: DATA.aiScripts.sources });
-      render();
-      return;
-    }
+    const removePhoto = event.target.closest("[data-ask-remove-photo]");
+    if (removePhoto) { ASK.removePhoto(Number(removePhoto.dataset.askRemovePhoto)); return; }
+    const askPhoto = event.target.closest("[data-ask-photo-view]");
+    if (askPhoto) return openOverlay("รูปที่ส่ง", `<img class="proto-photo-full" src="${esc(askPhoto.dataset.askPhotoView)}" alt="รูปที่ส่งพร้อมคำถาม">`);
+    const photoRetry = event.target.closest("[data-ask-photo-retry]");
+    if (photoRetry) return void ASK.loadPhoto(photoRetry.dataset.askPhotoRetry);
+    const retry = event.target.closest("[data-ask-retry]");
+    if (retry) { void ASK.retry(retry.dataset.askRetry); return; }
+    const rate = event.target.closest("[data-ask-rate]");
+    if (rate) return void ASK.rate(rate.dataset.askId, rate.dataset.askRate);
+    const suggest = event.target.closest("[data-ask-suggest]");
+    if (suggest) return void askNow(suggest.dataset.askSuggest);
     const action = event.target.closest("[data-proto-action]");
     if (!action) {
       if (event.target === overlay) closeOverlay();
@@ -1166,22 +1211,33 @@
     }
     if (target.matches('[data-proto-input="market-commodity"]')) { marketCommodity = target.value; marketSelectedIndex = 11; render(); return; }
     if (target.name?.startsWith("setting-")) { void saveSetting(target); return; }
+    if (target.matches('[data-proto-input="ask-parcel"]')) {
+      askGeneral = target.value === "general";
+      if (!askGeneral) { state.selectedParcelId = target.value; saveUi(); }
+      askDraft = "";
+      target.blur();
+      render(); return;
+    }
     if (target.matches(".proto-photo-input")) {
-      const file = target.files?.[0];
-      if (!file) return;
-      clearPhotoPreview();
-      photoUrl = URL.createObjectURL(file);
-      openPhotoSheet();
+      const files = [...(target.files || [])];
+      target.value = "";
+      void ASK.addPhotos(files);
     }
   });
 
   document.addEventListener("input", (event) => {
     const target = event.target;
+    if (target.matches(".proto-ai-input")) { askDraft = target.value; return; }
     if (target.name === "survey-note") { const id = DATA.survey.items.find((item) => item.type === "text")?.id; if (id) surveyAnswers[id] = target.value; return; }
     if (target.closest(".proto-profit-form, .proto-profit-fields")) updateEstimate(target);
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing && event.target.matches?.(".proto-ai-input")) {
+      event.preventDefault();
+      if (!app.querySelector('[data-proto-action="ai-send"]').disabled) void sendQuestion();
+      return;
+    }
     if (event.key === "Escape" && !overlay.hidden) {
       closeOverlay();
     }
@@ -1199,7 +1255,8 @@
   window.addEventListener("pagehide", flushProfit);
   let shownDay = LOGIC.dateIso(new Date());
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return flushProfit();
+    if (document.hidden) { ASK.close(); return flushProfit(); }
+    if (route.tab === "ask" && session.login === "signed-in") void ASK.open(askKey());
     const day = LOGIC.dateIso(new Date());
     if (day !== shownDay) { shownDay = day; scheduleRender(); }
   });

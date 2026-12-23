@@ -110,7 +110,7 @@
           if (row.status === "closed") closed.set(row.parcelId, [...(closed.get(row.parcelId) || []), toTabCycle(row)]);
           else open.set(row.parcelId, toTabCycle(row));
         }
-        extras = { settings: data.settings || {}, survey: data.survey || {}, surveySubmittedAt: data.surveySubmittedAt || null, contact: data.contact || {} };
+        extras = { settings: data.settings || {}, survey: data.survey || {}, surveySubmittedAt: data.surveySubmittedAt || null, contact: data.contact || {}, lineAlerts: data.lineAlerts === true };
         status = "ready";
       } catch (error) {
         if (started !== epoch) return status;

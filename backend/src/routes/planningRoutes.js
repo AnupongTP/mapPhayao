@@ -3,6 +3,7 @@ const express = require("express");
 const appUserService = require("../services/appUserService");
 const planningService = require("../services/planningService");
 const { createLineAuthMiddleware } = require("../middleware/lineAuthMiddleware");
+const { lineAlertAccess } = require("../services/lineAlertService");
 const createHttpError = require("../utils/httpError");
 
 function createPlanningRoutes({ lineTokenService, database } = {}) {
@@ -23,7 +24,8 @@ function createPlanningRoutes({ lineTokenService, database } = {}) {
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.use(createLineAuthMiddleware({ lineTokenService }));
 
-  router.get("/", handle((userId) => planningService.loadPlanning(userId, database)));
+  router.get("/", handle(async (userId) =>
+    ({ ...await planningService.loadPlanning(userId, database), lineAlerts: lineAlertAccess(process.env, userId) })));
   router.put("/parcels/:parcelId/cycle", handle(async (userId, req) =>
     ({ cycle: await planningService.saveCycle(userId, req.params.parcelId, req.body, database) })));
   router.post("/parcels/:parcelId/cycle/close", handle((userId, req) =>
