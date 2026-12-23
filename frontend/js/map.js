@@ -147,9 +147,6 @@
     if (isParcelDrawingActive) {
       return "drawing";
     }
-    if (window.MapExploreMode?.isActive?.()) {
-      return "explore";
-    }
     return "normal";
   }
 
@@ -184,7 +181,6 @@
       window.MapUi.setLocationActionsEnabled(false);
       syncPointConfirmationState();
       syncLineSummaryButtonState();
-      window.MapExploreMode?.sync?.();
       return;
     }
 
@@ -192,7 +188,6 @@
     window.MapUi.setConfirmEnabled(isValidSelectedLocation());
     syncPointConfirmationState();
     syncLineSummaryButtonState();
-    window.MapExploreMode?.sync?.();
   }
 
   function isLiffModeEnabled() {
@@ -2634,11 +2629,6 @@
     initTemporaryParcels(map);
 
     map.on("click", handleMapClick);
-    window.MapExploreMode?.mount?.({
-      map,
-      canEnter: () => !isParcelInteractionLocked(),
-      onChange: () => syncLocationActionState(),
-    });
 
     window.appMap = map;
     scheduleFloodRecurrencePrefetch(map, overlayLayers);
@@ -2664,6 +2654,8 @@
   }
 
   function handleMapClick(event) {
+    // A water point of the open result is on the map: a tap must not replace that result.
+    if (window.MapResultView?.isActive()) return;
     if (
       typeof window.MapUi.isMobileLayerDrawerOpen === "function"
       && window.MapUi.isMobileLayerDrawerOpen()

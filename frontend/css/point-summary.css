@@ -1,0 +1,135 @@
+/* Summary cards of the point result and of a saved parcel. Tokens follow docs/design-system.md; loaded after ui.generated.css. */
+.point-summary { margin: 0 0 12px; font: 14px/1.5 Sarabun, sans-serif; }
+.point-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.point-summary-card {
+  display: flex;
+  min-width: 0;
+  box-sizing: border-box;
+  flex-direction: column;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  overflow-wrap: anywhere;
+}
+.point-summary-card.is-wide { grid-column: 1 / -1; }
+.point-summary-card p,
+.point-summary-card h4 { margin: 0; }
+.point-summary-name { display: flex; align-items: center; gap: 6px; color: #374151; font-size: 14px; font-weight: 700; line-height: 1.5; }
+.point-summary-name .ui-icon { flex: none; width: 20px; height: 20px; color: #0f766e; }
+.point-summary-card .point-summary-value { color: #0f766e; font-size: 18px; font-weight: 700; line-height: 1.6; }
+.point-summary-card.is-loading { background: #f8fafc; }
+.point-summary-card.is-loading .point-summary-value { color: #64748b; font-size: 16px; }
+.point-summary-card.is-text .point-summary-value { font-size: 16px; }
+.point-summary-card.is-warning .point-summary-value { color: #92400e; }
+.point-summary-card.is-muted .point-summary-value { color: #64748b; font-size: 16px; }
+.point-summary-bar { height: 6px; margin: 4px 0; border-radius: 999px; background: #e5e7eb; overflow: hidden; }
+.point-summary-bar span { display: block; height: 100%; border-radius: 999px; background: #0f766e; }
+.point-summary-card .point-summary-note { min-width: 0; color: #374151; font-size: 14px; line-height: 1.5; white-space: pre-line; }
+.point-summary-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.point-summary-card .point-summary-map { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; margin-top: 4px; padding: 0 6px; font-size: 14px; line-height: 1.5; white-space: nowrap; }
+.point-summary-card .point-summary-footer { flex: 1; align-content: space-between; }
+/* Some recorded names are a whole sentence; the full name is on the map bar. */
+[data-card="source"] .point-summary-note { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.point-summary-crop { display: grid; grid-template-columns: 62px auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; font-size: 14px; }
+.point-summary-crop-name { color: #111827; font-weight: 700; }
+.point-summary-crop-label { color: #374151; text-wrap: balance; }
+.point-summary-crop-label.is-empty { grid-column: 2 / -1; color: #64748b; }
+@media (max-width: 380px) {
+  .point-summary-card { padding: 10px 8px; }
+  .point-summary-name { gap: 4px; }
+  .point-summary-card .point-summary-value { font-size: 16px; }
+}
+.point-summary-sources { margin: 0; color: #64748b; font-size: 14px; line-height: 1.5; white-space: pre-line; }
+
+/* Place or parcel name above the cards. */
+.result-heading { margin: 0 0 12px; }
+.result-heading-title { margin: 0 0 8px; color: #111827; font-size: 16px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* Full tables, folded by default. */
+.result-details { margin: 0 0 12px; }
+.result-details-toggle {
+  display: flex;
+  min-height: 44px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #0f766e;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f766e;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  list-style: none;
+  cursor: pointer;
+}
+.result-details-toggle::-webkit-details-marker { display: none; }
+.result-details-toggle:focus-visible { outline: 3px solid #99f6e4; outline-offset: 2px; }
+.result-details-toggle .ui-icon { width: 18px; height: 18px; }
+.result-details[open] > .result-details-toggle { margin-bottom: 12px; }
+.result-details[open] > .result-details-toggle .ui-icon { transform: rotate(180deg); }
+
+/* Saved parcel: record data in one quiet line, then one action. */
+#result-panel #saved-parcel-open-details { width: 100%; min-height: 44px; }
+
+/* A water point on the map: the result keeps its scroll position behind the bar. */
+body.result-map-view #result-panel,
+body.result-map-view #location-panel,
+body.result-map-view .mobile-point-actions { visibility: hidden !important; }
+body.result-map-view .leaflet-popup { display: none; }
+body.result-map-view #map .leaflet-interactive,
+body.result-map-view #map .leaflet-overlay-pane canvas,
+body.result-map-view #map .leaflet-marker-icon { pointer-events: none !important; }
+.result-map-bar {
+  position: fixed;
+  right: 0;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 0;
+  z-index: 1002;
+  width: min(430px, calc(100vw - 24px));
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 12px 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 3px 12px rgba(15, 40, 31, 0.18);
+  font: 14px/1.5 Sarabun, sans-serif;
+  overflow-wrap: anywhere;
+}
+.result-map-bar h3 { margin: 0; color: #111827; font-size: 16px; font-weight: 700; line-height: 1.5; }
+.result-map-bar p { margin: 0 0 8px; color: #374151; }
+.result-map-bar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.result-map-bar-actions .panel-button { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; margin: 0; line-height: 1.5; text-decoration: none; }
+.leaflet-marker-icon.result-map-marker { width: 0; height: 0; border: 0; background: transparent; }
+.result-map-marker-dot {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+  background: #0f766e;
+  box-shadow: 0 3px 12px rgba(15, 40, 31, 0.3);
+  transform: translate(-50%, -50%);
+}
+.result-map-marker-label {
+  position: absolute;
+  bottom: 14px;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid #0f766e;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f766e;
+  font: 700 14px/1.6 Sarabun, sans-serif;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.result-map-marker-label .ui-icon { width: 18px; height: 18px; }

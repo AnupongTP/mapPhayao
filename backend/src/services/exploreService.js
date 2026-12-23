@@ -8,6 +8,7 @@ const GROUP_SOURCES = Object.freeze({
   reservoir: SOURCES.reservoir,
   // The agency behind gis.stream is not recorded in the project, so it is not named here.
   waterPoint: "ชั้นข้อมูลแม่น้ำและลำห้วยในระบบ",
+  waterSource: SOURCES.waterSource,
   prices: SOURCES.prices,
 });
 
@@ -87,6 +88,7 @@ async function getExploreNearby(point, dependencies = {}) {
       if (insideError) throw insideError;
       return getWaterPoint(point, database);
     },
+    waterSource: () => providers.getWaterSource(point),
     prices: () => providers.getPrices(),
   };
   const groups = Object.keys(loaders);

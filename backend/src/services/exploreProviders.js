@@ -1,4 +1,4 @@
-// Outside data for the explore panel: soil moisture, reservoirs and national crop prices.
+// Outside data for the explore panel: soil moisture, reservoirs, shared water sources and national crop prices.
 const { createSourceCache } = require("./exploreCache");
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -6,11 +6,19 @@ const DAY_MS = 24 * HOUR_MS;
 const SOURCES = Object.freeze({
   soilMoisture: "NASA POWER",
   reservoir: "กรมชลประทาน ผ่าน ThaiWater",
+  waterSource: "ฐานข้อมูลแหล่งน้ำพะเยา",
   prices: "สศก.",
 });
 const DAM_URL = "https://api-v3.thaiwater.net/api/v1/thaiwater30/analyst/dam";
 const DAM_PROVINCES = new Set(["56", "57"]);
 const DAM_MAX_AGE_DAYS = 7;
+const WATER_SHEET_URL = "https://docs.google.com/spreadsheets/d/1RAUVbsGrTmFx1HBDIiu1sPqz04QQoOlKZOybPGG__rU/gviz/tq";
+// Shared places only; ponds and wells are mostly private.
+const WATER_TYPES = Object.freeze(["ฝาย", "ห้วย/คลอง", "ประตูน้ำ", "อ่างเก็บน้ำ", "ลำน้ำ/แม่น้ำ", "สถานีสูบน้ำไฟฟ้า"]);
+const WATER_COLUMNS = "XY,WaterName,WaterType,Problem";
+// Only these four columns are ever requested: the sheet also holds owners and contacts.
+const WATER_QUERY = `select C,F,I,Q where ${WATER_TYPES.map((type) => `I='${type}'`).join(" or ")}`;
+const WATER_MAX_KM = 3;
 const MOISTURE_WINDOW_DAYS = 365;
 const MOISTURE_MIN_DAYS = 180;
 const PRICE_PRODUCTS = Object.freeze({
@@ -106,6 +114,31 @@ function parseDams(body) {
   });
 }
 
+// Google wraps the JSON answer in a script call.
+function parseWaterSources(text) {
+  let table;
+  try {
+    table = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)).table;
+  } catch {
+    throw providerError("PAYLOAD");
+  }
+  // A renamed tab makes Google answer with the first tab, so the columns are checked.
+  if (table?.cols?.map((column) => column.label).join() !== WATER_COLUMNS || !table.rows?.length) {
+    throw providerError("PAYLOAD");
+  }
+  return table.rows.flatMap((row) => {
+    const [position, rawName, type, problem] = row.c.map((cell) => String(cell?.v ?? ""));
+    const [lat, lng] = position.split(",").map(toNumber);
+    const usable = WATER_TYPES.includes(type) && lat > 18.7 && lat < 19.8 && lng > 99.6 && lng < 100.7 &&
+      !problem.includes("ไม่มีน้ำ") && !/ทดสอบ|เทส|น้ำเสีย/.test(rawName);
+    if (!usable) return [];
+    const name = rawName.replace(/\s+/g, " ").replaceAll("เเ", "แ").replace(/^[\s-]+|[\s-]+$/g, "");
+    // A person's name or a phone number is never passed on ("นายก" is an office).
+    const personal = /นาย(?!ก)|นางสาว|น\.\s?ส\.|\d{7,}|0\d{1,2}-\d/.test(name);
+    return [{ name: personal ? "" : name, type, lat, lng }];
+  });
+}
+
 function parsePrice(body) {
   const rows = Array.isArray(body?.data) ? body.data : [];
   const latest = rows
@@ -127,9 +160,11 @@ function parsePrice(body) {
 function createExploreProviders({ fetchImpl = fetch, now = Date.now, timeoutMs = 8000 } = {}) {
   const moistureCache = createSourceCache({ ttlMs: 12 * HOUR_MS, now });
   const damCache = createSourceCache({ ttlMs: 6 * HOUR_MS, now });
+  // People edit the sheet all day, so it is read again every five minutes.
+  const waterCache = createSourceCache({ ttlMs: 5 * 60 * 1000, now });
   const priceCache = createSourceCache({ ttlMs: 24 * HOUR_MS, now });
 
-  async function fetchJson(url) {
+  async function fetchJson(url, read = (response) => response.json()) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -138,7 +173,7 @@ function createExploreProviders({ fetchImpl = fetch, now = Date.now, timeoutMs =
         redirect: "error", signal: controller.signal,
       });
       if (!response?.ok) throw providerError("HTTP");
-      return await response.json();
+      return await read(response);
     } catch (error) {
       if (controller.signal.aborted) throw providerError("TIMEOUT");
       throw error?.code === "HTTP" ? error : providerError("NETWORK");
@@ -178,6 +213,22 @@ function createExploreProviders({ fetchImpl = fetch, now = Date.now, timeoutMs =
     };
   }
 
+  async function getWaterSource(point) {
+    const params = new URLSearchParams({ tqx: "out:json", headers: "1", sheet: "WaterResources", tq: WATER_QUERY });
+    const places = await waterCache.get("places", async () => parseWaterSources(
+      await fetchJson(`${WATER_SHEET_URL}?${params}`, (response) => response.text()),
+    ));
+    const nearest = places
+      .map((place) => ({ place, distance: distanceKm(point, place) }))
+      .filter(({ distance }) => distance <= WATER_MAX_KM)
+      .sort((a, b) => a.distance - b.distance)[0];
+    if (!nearest) return { status: "NO_DATA", source: SOURCES.waterSource };
+    return {
+      status: "AVAILABLE", ...nearest.place,
+      distanceM: Math.round(nearest.distance * 1000), source: SOURCES.waterSource,
+    };
+  }
+
   async function getPrices() {
     // One cache key per product, so a failed product is retried without waiting a day.
     const results = await Promise.allSettled(Object.values(PRICE_PRODUCTS).map((name) => priceCache.get(name,
@@ -189,7 +240,7 @@ function createExploreProviders({ fetchImpl = fetch, now = Date.now, timeoutMs =
     return { status: "AVAILABLE", riceJasmine, riceWhite, maizeFeed, source: SOURCES.prices };
   }
 
-  return { getSoilMoisture, getReservoir, getPrices };
+  return { getSoilMoisture, getReservoir, getWaterSource, getPrices };
 }
 
 module.exports = { SOURCES, createExploreProviders };

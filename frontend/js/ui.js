@@ -561,6 +561,7 @@
   }
 
   function openResultPanel(panel) {
+    window.MapResultView?.hide();
     closeMobileLayerDrawer();
     const locationPanel = document.getElementById("location-panel");
     panel.hidden = false;
@@ -572,6 +573,7 @@
   }
 
   function closeResultPanel(panel) {
+    window.MapResultView?.hide();
     panel.classList.remove("is-open");
     panel.hidden = true;
     if (typeof resultPanelCloseHandler === "function") {
@@ -697,86 +699,12 @@
     }).format(date);
   }
 
-  function formatWeatherTemperature(value) {
-    const number = Number(value);
-    if (!Number.isFinite(number)) {
-      return TEXT.empty;
-    }
-    return `${Number.isInteger(number) ? number.toFixed(0) : number.toFixed(1)} °C`;
-  }
-
-  function formatWeatherProbability(value) {
-    const number = Number(value);
-    if (!Number.isFinite(number)) {
-      return TEXT.empty;
-    }
-    return `${Math.round(Math.min(Math.max(number, 0), 100))}%`;
-  }
-
-  function formatWeatherUpdatedAt(value) {
-    if (!value) {
-      return TEXT.empty;
-    }
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) {
-      return TEXT.empty;
-    }
-    const parts = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
-      timeZone: "Asia/Bangkok",
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(date);
-    const getPart = (type) => parts.find((part) => part.type === type)?.value || "";
-    return `${getPart("day")} ${getPart("month")} ${getPart("year")} ${getPart("hour")}:${getPart("minute")} น.`;
-  }
-
-  function createAgriculturalWeatherCard(weather) {
-    const card = createElement("section", "parcel-result-card agricultural-weather-card");
-    card.appendChild(createElement("h3", "parcel-result-card-title", "พยากรณ์อากาศวันนี้"));
-    const body = createElement("div", "parcel-result-card-body");
-
-    if (!weather || weather.status !== "AVAILABLE") {
-      body.appendChild(createElement("p", "result-message", "ไม่สามารถโหลดข้อมูลสภาพอากาศได้ในขณะนี้"));
-      card.appendChild(body);
-      return card;
-    }
-
-    const currentGroup = createElement("section", "summary-card-group");
-    currentGroup.appendChild(createElement("h4", null, "สภาพอากาศขณะนี้"));
-    const currentList = createElement("dl", "summary-card-list");
-    currentList.appendChild(createSummaryRow("อุณหภูมิ", weather.temperatureC, formatWeatherTemperature));
-    currentGroup.appendChild(currentList);
-
-    const trendGroup = createElement("section", "summary-card-group");
-    trendGroup.appendChild(createElement("h4", null, "อีก 1 ชั่วโมงข้างหน้า"));
-    const trendList = createElement("dl", "summary-card-list");
-    trendList.appendChild(
-      createSummaryRow(
-        "โอกาสฝนตก",
-        weather.nextHourPrecipitationProbabilityPercent,
-        formatWeatherProbability,
-      ),
-    );
-    trendGroup.appendChild(trendList);
-
-    const metaList = createElement("dl", "summary-card-list");
-    metaList.append(
-      createSummaryRow("อัปเดตล่าสุด", weather.updatedAt, formatWeatherUpdatedAt),
-      createSummaryRow("แหล่งข้อมูล", weather.source || "Open-Meteo"),
-    );
-
-    body.append(currentGroup, trendGroup, metaList);
-    card.appendChild(body);
-    return card;
-  }
-
   function buildFloodHazardSummary(flood) {
     if (!flood || flood.status === "unavailable") {
       return "ยังไม่สามารถตรวจสอบประวัติน้ำท่วมซ้ำซากได้ในขณะนี้";
+    }
+    if (flood.status === "no_coverage") {
+      return "ไม่มีข้อมูลน้ำท่วมซ้ำซากของตำแหน่งนี้ในชุดข้อมูล GISTDA";
     }
     if (flood.status === "detected") {
       return `พบประวัติน้ำท่วมซ้ำซาก ${flood.yearsDetected?.length || 0} ปี จากข้อมูลย้อนหลังช่วงปี ${formatYearRange(flood.dataPeriod)}`;
@@ -787,6 +715,9 @@
   function buildDroughtHazardSummary(drought) {
     if (!drought || drought.status === "unavailable") {
       return "ยังไม่สามารถตรวจสอบประวัติภัยแล้งซ้ำซากได้ในขณะนี้";
+    }
+    if (drought.status === "no_coverage") {
+      return "ไม่มีข้อมูลภัยแล้งซ้ำซากของตำแหน่งนี้ในชุดข้อมูล GISTDA";
     }
     if (drought.status === "detected") {
       return `พบประวัติภัยแล้งซ้ำซาก ${drought.yearsDetected?.length || 0} ปี จากข้อมูลย้อนหลังช่วงปี ${formatYearRange(drought.dataPeriod)}`;
@@ -2398,8 +2329,6 @@
     const location = payload.location || {};
     const soil = payload.soil || {};
     const water = payload.water || {};
-    const nearestStream = water.nearestStream || {};
-    const nearestIrrigationCanal = water.nearestIrrigationCanal || {};
     const clickedPoint = payload.clickedPoint || {};
 
     content.replaceChildren();
@@ -2420,41 +2349,31 @@
       return;
     }
 
-    appendParcelResultCard(content, "ข้อมูลตำแหน่ง", [
-      { label: "จังหวัด", value: location.province },
-      { label: "อำเภอ", value: location.amphoe },
-      { label: "ตำบล", value: location.tambon },
-      { label: "ลุ่มน้ำหลัก", value: location.basin },
-      { label: "ลุ่มน้ำย่อย", value: location.subBasin },
+    appendResultHeading(content, [["ตำบล", location.tambon], ["อำเภอ", location.amphoe], ["จังหวัด", location.province]]
+      .filter(([, name]) => name).map(([prefix, name]) => (String(name).startsWith(prefix) ? name : prefix + name)).join(" "), [
       { label: "พิกัด", value: clickedPoint, renderer: createCoordinateMapLink },
     ]);
+    const pointSummary = window.MapPointSummary.create(payload);
+    const details = window.MapPointSummary.createDetails();
+    content.append(pointSummary.section, details);
 
-    content.appendChild(createCombinedSuitabilityCard(payload));
-
-    const hazardSection = renderHazardHistorySection(payload.hazardHistory);
-    if (hazardSection) {
-      content.appendChild(hazardSection);
-    }
-
-    appendParcelResultCard(content, "ข้อมูลดิน", [
-      { label: "รหัสชุดดิน", value: soil.seriesNo },
+    const { floodRecurrence, droughtRecurrence } = payload.hazardHistory || {};
+    // Only what the cards do not already say.
+    appendDetailCard(details, "ลุ่มน้ำ", [
+      { label: "ลุ่มน้ำหลัก", value: location.basin },
+      { label: "ลุ่มน้ำย่อย", value: location.subBasin },
+    ]);
+    appendDetailCard(details, "ชุดดิน", [
       { label: "ชื่อชุดดิน", value: soil.soilNameThai },
-      { label: "การระบายน้ำ", value: soil.drainageDescriptionThai, formatter: formatters.formatDrainage },
-      { label: "ความลึกของดิน", value: soil.depthDescriptionThai, formatter: formatters.formatSoilDepth },
+      { label: "รหัสชุดดิน", value: soil.seriesNo },
       { label: "เนื้อดินชั้นบน", value: soil.surfaceTextureThai },
-      { label: "ข้อมูลที่ยังขาด", value: soil.missingFields, formatter: formatters.formatMissingFields },
-      { label: "สถานะข้อมูล", value: soil.dataStatus, formatter: formatters.formatStatus },
     ]);
-
-    appendParcelResultCard(content, "ข้อมูลน้ำ", [
-      { label: "ลำน้ำใกล้ที่สุด", value: nearestStream.streamName },
-      { label: "ประเภทลำน้ำ", value: nearestStream.streamType },
-      { label: "ระยะห่างจากลำน้ำ", value: nearestStream.distanceM, formatter: formatters.formatDistance },
-      { label: "คลองชลประทานใกล้ที่สุด", value: nearestIrrigationCanal.canalName },
-      { label: "ระยะห่างจากคลอง", value: nearestIrrigationCanal.distanceM, formatter: formatters.formatDistance },
+    appendWaterDetailCard(details, water);
+    appendDetailCard(details, "ปีที่พบภัย", [
+      { label: "น้ำท่วมซ้ำซาก", value: formatHazardYears(floodRecurrence?.yearsDetected, floodRecurrence?.dataPeriod) },
+      { label: "แล้งซ้ำซาก", value: formatHazardYears(droughtRecurrence?.yearsDetected, droughtRecurrence?.dataPeriod) },
     ]);
-
-    content.appendChild(createAgriculturalWeatherCard(payload.weather));
+    appendSourcesCard(details, pointSummary.sources);
 
     openResultPanel(panel);
   }
@@ -2603,75 +2522,6 @@
     return container;
   }
 
-  function createCombinedSuitabilityCard(data, isParcel = false) {
-    const card = createElement("section", "parcel-result-card combined-suitability-card");
-    card.appendChild(createElement("h3", "parcel-result-card-title", "ความเหมาะสมของที่ดิน"));
-    const body = createElement("div", "parcel-result-card-body");
-    const sources = [];
-    [
-      { name: "ข้าว", suitability: data.riceLandSuitability,
-        noCoverage: isParcel ? TEXT.parcelNoRiceCoverage : TEXT.pointNoRiceCoverage },
-      { name: "ข้าวโพด", suitability: data.maizeLandSuitability,
-        noCoverage: isParcel ? TEXT.parcelNoMaizeCoverage : TEXT.pointNoMaizeCoverage },
-    ].forEach(({ name, suitability, noCoverage }) => {
-      const crop = createElement("section", "combined-suitability-crop");
-      crop.setAttribute("aria-label", name);
-      const line = createElement("div", "combined-suitability-line");
-      line.appendChild(createElement("h4", "combined-suitability-name", name));
-      const items = isParcel ? getSortedSuitabilityItems(suitability) : [];
-      const primary = isParcel ? items[0] : hasPointSuitabilityData(suitability) ? suitability : null;
-      if (!primary) {
-        line.appendChild(createElement("span", "combined-suitability-unavailable", "ไม่มีข้อมูล"));
-        crop.append(line, createElement("p", "combined-suitability-note", noCoverage));
-        body.appendChild(crop);
-        return;
-      }
-      line.append(createSuitabilityBadge(primary.class), createElement("span", "combined-suitability-label",
-        primary.label || suitabilityLabels[primary.class] || primary.class));
-      crop.appendChild(line);
-      sources.push({ title: name, sourceName: suitability.sourceName });
-      if (isParcel) {
-        crop.appendChild(createElement("p", "combined-suitability-metrics",
-          formatters.formatAreaPercentLine(primary.areaRai, primary.percentOfParcel, {
-            includeParcelSuffix: isFullParcelClass(primary, items),
-          })));
-        if (items.length > 1) {
-          crop.appendChild(createElement("p", "combined-suitability-note", "ระดับที่มีพื้นที่มากที่สุดในแปลง"));
-          const distribution = createElement("details", "combined-suitability-distribution");
-          distribution.appendChild(createElement("summary", null, "ดูสัดส่วนพื้นที่"));
-          const list = createElement("div", "parcel-crop-result__distribution-list");
-          items.forEach((item) => {
-            const row = createElement("div", "parcel-crop-result__distribution-item");
-            row.append(
-              createElement("span", "parcel-crop-result__distribution-class", `${item.class} — ${item.label || item.class}`),
-              createElement("span", "parcel-crop-result__distribution-metrics",
-                formatters.formatAreaPercentLine(item.areaRai, item.percentOfParcel)),
-            );
-            list.appendChild(row);
-          });
-          distribution.appendChild(list);
-          crop.appendChild(distribution);
-        }
-      }
-      body.appendChild(crop);
-    });
-    const sourceEntries = collectSuitabilitySources(sources);
-    if (sourceEntries.length) {
-      const attribution = createElement("dl", "combined-suitability-attribution");
-      const sourceText = sourceEntries.map(([source, crops]) => sourceEntries.length === 1
-        ? source : `${crops.join(", ")}: ${source}`).join(" · ");
-      attribution.append(
-        createElement("dt", null, "แหล่งข้อมูล"), createElement("dd", null, sourceText),
-        createElement("dt", null, "คำอธิบาย"), createElement("dd", null,
-          sourceEntries.length === 1 && sourceEntries[0][0] === "กรมพัฒนาที่ดิน"
-            ? TEXT.riceSuitabilitySource : "ผลจากชั้นข้อมูลความเหมาะสมของที่ดินตามแหล่งข้อมูลที่ระบุ"),
-      );
-      body.appendChild(attribution);
-    }
-    card.appendChild(body);
-    return card;
-  }
-
   function getParcelPopupSuitabilityText(data, noCoverageText) {
     const items = getSortedSuitabilityItems(data);
     if (!items.length) {
@@ -2685,52 +2535,6 @@
     }
 
     return `${primary.class} — ${primary.label || primary.class} (${percentText})`;
-  }
-
-  function formatParcelHazardPeriod(startYear, endYear) {
-    const start = Number(startYear);
-    const end = Number(endYear);
-    if (!Number.isInteger(start) || !Number.isInteger(end)) {
-      return TEXT.empty;
-    }
-    return `${start}–${end}`;
-  }
-
-  function normalizeParcelHazardYears(years) {
-    if (!Array.isArray(years)) {
-      return [];
-    }
-
-    return [...new Set(
-      years
-        .map((year) => Number(year))
-        .filter((year) => Number.isInteger(year)),
-    )].sort((left, right) => left - right);
-  }
-
-  function formatParcelHazardYears(years) {
-    const normalized = normalizeParcelHazardYears(years);
-    return normalized.length ? normalized.join(", ") : TEXT.empty;
-  }
-
-  function formatParcelHazardPercent(value) {
-    const number = Number(value);
-    if (!Number.isFinite(number)) {
-      return TEXT.empty;
-    }
-    const clamped = Math.min(Math.max(number, 0), 100);
-    return formatters.formatPercent(Object.is(clamped, -0) ? 0 : clamped);
-  }
-
-  function createHazardDetailList(fields) {
-    const list = createElement("dl", "summary-card-list");
-    fields.forEach((field) => {
-      if (field.value === null || field.value === undefined || field.value === "") {
-        return;
-      }
-      list.appendChild(createSummaryRow(field.label, field.value, field.formatter));
-    });
-    return list;
   }
 
   function appendParcelResultCard(parent, title, fields) {
@@ -2749,87 +2553,42 @@
     return card;
   }
 
-  function createParcelFloodHazardCard(flood) {
-    const card = createElement("section", "summary-card-group parcel-hazard-subcard parcel-hazard-subcard--flood");
-    card.appendChild(createElement("h4", null, "พื้นที่น้ำท่วมซ้ำซาก (10 ปีล่าสุด)"));
-
-    const periodText = formatParcelHazardPeriod(flood?.startYear, flood?.endYear);
-    const years = normalizeParcelHazardYears(flood?.yearsDetected);
-
-    if (flood?.found) {
-      card.appendChild(createHazardDetailList([
-        { label: "ช่วงข้อมูล", value: periodText },
-        { label: "จำนวนปีที่พบ", value: `${Number(flood.frequency) || years.length} ปี` },
-        { label: "ปีที่พบ", value: formatParcelHazardYears(years) },
-        { label: "พื้นที่ทับซ้อน", value: flood.affectedAreaRai, formatter: formatters.formatAreaRai },
-        {
-          label: "คิดเป็น",
-          value: `${formatParcelHazardPercent(flood.affectedPercent)} ของพื้นที่แปลง`,
-        },
-        { label: "แหล่งข้อมูล", value: flood.source || "GISTDA" },
-      ]));
-      return card;
-    }
-
-    card.appendChild(
-      createElement(
-        "p",
-        "result-message",
-        periodText === TEXT.empty
-          ? "ไม่พบพื้นที่น้ำท่วมซ้ำซากในชุดข้อมูล"
-          : `ไม่พบพื้นที่น้ำท่วมซ้ำซากในชุดข้อมูลช่วง ${periodText}`,
-      ),
-    );
-    card.appendChild(createHazardDetailList([
-      { label: "แหล่งข้อมูล", value: flood?.source || "GISTDA" },
-    ]));
-    return card;
+  function appendResultHeading(parent, title, fields) {
+    const heading = createElement("section", "result-heading");
+    if (title) heading.appendChild(createElement("h3", "result-heading-title", title));
+    const list = createElement("dl", "result-list");
+    fields.forEach((field) => appendField(list, field.label, field.value, field.formatter, field.renderer));
+    heading.appendChild(list);
+    parent.appendChild(heading);
   }
 
-  function createParcelDroughtHazardCard(drought) {
-    const card = createElement("section", "summary-card-group parcel-hazard-subcard parcel-hazard-subcard--drought");
-    card.appendChild(createElement("h4", null, "ประวัติภัยแล้งซ้ำซากระดับตำบล"));
-
-    const tambons = Array.isArray(drought?.tambons) ? drought.tambons : [];
-    if (!tambons.length) {
-      card.appendChild(
-        createElement("p", "result-message", "ไม่พบข้อมูลประวัติภัยแล้งของตำบลนี้ในชุดข้อมูล"),
-      );
-      return card;
-    }
-
-    tambons.forEach((tambon, index) => {
-      const group = createElement("div", "summary-card-list parcel-hazard-tambon");
-      const years = normalizeParcelHazardYears(tambon.yearsDetected);
-      group.appendChild(createElement("h5", null, `ตำบลที่ ${index + 1}`));
-      group.appendChild(createHazardDetailList([
-        { label: "ตำบล", value: tambon.tambon },
-        { label: "อำเภอ", value: tambon.district },
-        { label: "ช่วงข้อมูล", value: formatParcelHazardPeriod(tambon.startYear, tambon.endYear) },
-        { label: "จำนวนปีที่พบ", value: `${years.length} ปี` },
-        { label: "ปีที่พบ", value: years.length ? formatParcelHazardYears(years) : "ไม่พบข้อมูลประวัติภัยแล้งของตำบลนี้ในชุดข้อมูล" },
-        { label: "แหล่งข้อมูล", value: tambon.source || drought.source || "GISTDA" },
-      ]));
-      card.appendChild(group);
-    });
-
-    return card;
+  function appendDetailCard(parent, title, fields) {
+    const filled = fields.filter(({ value }) => value !== null && value !== undefined && value !== "" && !(Array.isArray(value) && !value.length));
+    if (filled.length) appendParcelResultCard(parent, title, filled);
   }
 
-  function renderParcelHistoricalHazardsSection(historicalHazards) {
-    if (!historicalHazards) {
-      return null;
-    }
+  function appendWaterDetailCard(parent, water) {
+    const stream = water.nearestStream || {};
+    const canal = water.nearestIrrigationCanal || {};
+    appendDetailCard(parent, "แหล่งน้ำ", [
+      { label: "ลำน้ำใกล้ที่สุด", value: stream.streamName },
+      { label: "ประเภทลำน้ำ", value: stream.streamType },
+      { label: "ระยะห่างจากลำน้ำ", value: stream.distanceM, formatter: formatters.formatDistance },
+      { label: "คลองชลประทานใกล้ที่สุด", value: canal.canalName },
+      { label: "ระยะห่างจากคลอง", value: canal.distanceM, formatter: formatters.formatDistance },
+    ]);
+  }
 
-    const section = createElement("section", "parcel-result-card parcel-hazard-history-section");
-    const body = createElement("div", "parcel-result-card-body parcel-hazard-card-body");
-    section.appendChild(createElement("h3", "parcel-result-card-title", "ประวัติภัยของพื้นที่แปลง"));
-    body.append(
-      createParcelFloodHazardCard(historicalHazards.floodRecurrence || null),
-      createParcelDroughtHazardCard(historicalHazards.droughtRecurrence || null),
-    );
-    section.appendChild(body);
-    return section;
+  function formatHazardYears(years, period) {
+    if (!Array.isArray(years) || !years.length) return null;
+    const list = [...new Set(years)].sort((left, right) => left - right).join(", ");
+    return period?.startYear && period?.endYear ? `${list} (ข้อมูลปี ${formatYearRange(period)})` : list;
+  }
+
+  function appendSourcesCard(parent, sources) {
+    const card = createElement("section", "parcel-result-card");
+    card.append(createElement("h3", "parcel-result-card-title", "แหล่งที่มา"), sources);
+    parent.appendChild(card);
   }
 
   let photoViewer = null;
@@ -3030,51 +2789,51 @@
     const analysis = parcelState.analysis || {};
     const parcel = analysis.parcel || {};
     const location = analysis.location || {};
-    const soilSummary = analysis.soilSummary || {};
-    const water = analysis.water || {};
+    const record = parcelState.savedParcel || parcelState;
+    const { floodRecurrence, droughtRecurrence } = analysis.historicalHazards || {};
 
-    appendParcelResultCard(content, "ข้อมูลพื้นที่แปลง", [
-      { label: "ชื่อแปลง", value: analysis.name || parcelState.name },
-      { label: "เจ้าของแปลง", value: window.MapUserProfile.ownerName(parcelState.savedParcel || parcelState) },
-      { label: "การใช้น้ำในแปลง", value: window.MapParcelWater.format(parcelState.savedParcel || parcelState) },
+    appendResultHeading(content, analysis.name || parcelState.name, [
+      { label: "เจ้าของแปลง", value: window.MapUserProfile.ownerName(record) },
       { label: "พื้นที่", value: parcel.areaSquareMeters, formatter: formatters.formatThaiLandArea },
-      { label: "พื้นที่ตารางเมตร", value: parcel.areaSquareMeters, formatter: formatters.formatAreaSqm },
       { label: "พิกัดแปลง", value: analysis.representativePoint, renderer: createCoordinateMapLink },
+    ]);
+    const parcelSummary = window.MapPointSummary.create(analysis, { parcel: true, cropType: record.cropType });
+    if (parcelSummary) content.appendChild(parcelSummary.section);
+    content.appendChild(createParcelPhotoSection(parcelState.photos, {
+      loading: parcelState.photosLoading, parcelId: parcelState.id,
+    }));
+
+    const details = window.MapPointSummary.createDetails();
+    content.appendChild(details);
+    // Only what the cards do not already say.
+    appendDetailCard(details, "ข้อมูลพื้นที่แปลง", [
+      { label: "การใช้น้ำในแปลง", value: window.MapParcelWater.format(record) },
+      { label: "พื้นที่ตารางเมตร", value: parcel.areaSquareMeters, formatter: formatters.formatAreaSqm },
       { label: "ตำบล", value: location.tambons, formatter: formatters.formatList },
       { label: "อำเภอ", value: location.amphoes, formatter: formatters.formatList },
       { label: "ลุ่มน้ำหลัก", value: location.mainBasins, formatter: formatters.formatList },
       { label: "ลุ่มน้ำย่อย", value: location.subBasins, formatter: formatters.formatList },
     ]);
-
-    content.appendChild(createParcelPhotoSection(parcelState.photos, {
-      loading: parcelState.photosLoading, parcelId: parcelState.id,
-    }));
-
-    content.appendChild(createCombinedSuitabilityCard(analysis, true));
-
-    const parcelHazardSection = renderParcelHistoricalHazardsSection(analysis.historicalHazards);
-    if (parcelHazardSection) {
-      content.appendChild(parcelHazardSection);
-    }
-
-    appendParcelResultCard(
-      content,
-      "ข้อมูลดิน",
-      (soilSummary.items || []).map((item, index) => ({
-        label: `ชุดดิน ${index + 1}`,
-        value: `${formatters.formatValue(item.soilNameThai)} / ${formatters.formatAreaRai(item.areaRai)} / ${formatters.formatPercent(item.percentOfParcel)}`,
-      })),
-    );
-
-    appendParcelResultCard(content, "ข้อมูลน้ำ", [
-      { label: "ลำน้ำใกล้ที่สุด", value: water.nearestStream?.streamName },
-      { label: "ประเภทลำน้ำ", value: water.nearestStream?.streamType },
-      { label: "ระยะห่างลำน้ำ", value: water.nearestStream?.distanceM, formatter: formatters.formatDistance },
-      { label: "คลองชลประทานใกล้ที่สุด", value: water.nearestIrrigationCanal?.canalName },
-      { label: "ระยะห่างคลอง", value: water.nearestIrrigationCanal?.distanceM, formatter: formatters.formatDistance },
+    [["ข้าว", analysis.riceLandSuitability], ["ข้าวโพด", analysis.maizeLandSuitability]].forEach(([name, suitability]) => {
+      const items = getSortedSuitabilityItems(suitability);
+      if (items.length < 2) return;
+      appendDetailCard(details, `สัดส่วนความเหมาะสม: ${name}`, items.map((item) => ({
+        label: `${item.class} ${item.label || suitabilityLabels[item.class] || ""}`.trim(),
+        value: formatters.formatAreaPercentLine(item.areaRai, item.percentOfParcel),
+      })));
+    });
+    appendDetailCard(details, "ชุดดินในแปลง", (analysis.soilSummary?.items || []).map((item, index) => ({
+      label: `ชุดดิน ${index + 1}`,
+      value: `${formatters.formatValue(item.soilNameThai)} / ${formatters.formatAreaRai(item.areaRai)} / ${formatters.formatPercent(item.percentOfParcel)}`,
+    })));
+    appendWaterDetailCard(details, analysis.water || {});
+    appendDetailCard(details, "ปีที่พบภัย", [
+      { label: "น้ำท่วมซ้ำซาก", value: formatHazardYears(floodRecurrence?.yearsDetected, floodRecurrence) },
+      { label: "พื้นที่ที่เคยท่วม", value: floodRecurrence?.found ? floodRecurrence.affectedAreaRai : null, formatter: formatters.formatAreaRai },
+      ...(droughtRecurrence?.tambons || []).map((item) => ({
+        label: `แล้ง ตำบล${item.tambon || ""}`, value: formatHazardYears(item.yearsDetected, item) })),
     ]);
-
-    content.appendChild(createAgriculturalWeatherCard(analysis.weather));
+    if (parcelSummary) appendSourcesCard(details, parcelSummary.sources);
 
     openResultPanel(panel);
   }
@@ -3090,46 +2849,25 @@
       content.appendChild(createElement("p", "result-message", message));
     }
 
-    appendParcelResultCard(content, "ข้อมูลเจ้าของแปลง", [
+    appendResultHeading(content, parcel?.parcelName || parcel?.parcelCode, [
       { label: "เจ้าของแปลง", value: window.MapUserProfile.ownerName(parcel || {}) },
-    ]);
-    appendParcelResultCard(content, "ข้อมูลแปลงและการเพาะปลูก", [
-      { label: "ชื่อแปลง", value: parcel?.parcelName || parcel?.parcelCode },
-      { label: "รหัสแปลง", value: parcel?.parcelCode },
-      { label: "ชนิดพืช", value: parcel?.cropType, formatter: formatters.getCropTypeLabel },
-      { label: "พันธุ์", value: parcel?.riceVariety },
-      { label: "วันที่ปลูก", value: parcel?.plantingDate, formatter: formatters.formatThaiDateOnly },
-    ]);
-    appendParcelResultCard(content, "พื้นที่และการใช้น้ำ", [
-      { label: "พื้นที่", value: parcel?.areaSqm, renderer: (value) => {
-        const display = createElement("div", "parcel-area-display");
-        display.appendChild(createElement("span", null, formatters.formatThaiLandArea(value)));
-        if (parcel?.areaRai != null && Number.isFinite(Number(parcel.areaRai))) {
-          display.appendChild(createElement("small", "parcel-area-secondary", `(${formatters.formatAreaRai(parcel.areaRai)})`));
-        }
-        return display;
-      } },
       { label: "พิกัดแปลง", value: parcel?.representativePoint,
         renderer: (point) => createCoordinateMapLink(point, parcel?.parcelName) },
-      { label: "การใช้น้ำในแปลง", value: parcel || {}, renderer: (value) =>
-        createElement("span", "parcel-water-values", window.MapParcelWater.format(value)) },
     ]);
-    appendParcelResultCard(content, "ข้อมูลการบันทึก", [
-      { label: "หมายเหตุ", value: parcel?.note },
-      { label: "วันที่สร้าง", value: parcel?.createdAt, formatter: formatters.formatThaiDateTime },
-      { label: "อัปเดตล่าสุด", value: parcel?.updatedAt, formatter: formatters.formatThaiDateTime },
-    ]);
-
     content.appendChild(createParcelPhotoSection(parcel?.photos, {
       loading: parcel?.photosLoading, parcelId: parcel?.id,
     }));
+    const summary = createElement("section", "point-summary");
+    summary.setAttribute("aria-label", "สรุปแปลง");
+    summary.appendChild(window.MapPointSummary.createGrid(window.MapPointSummary.savedCards(parcel, formatters)));
+    content.appendChild(summary);
 
     if (parcel?.id && !message) {
       showSavedParcelAction(panel, parcel);
-      const detailsButton = createElement("button", "panel-button", "เปิดรายละเอียด");
+      const detailsButton = createElement("button", "panel-button", "ดูผลวิเคราะห์แปลง");
       detailsButton.id = "saved-parcel-open-details";
       detailsButton.type = "button";
-      uiIcons.setActionLabel(detailsButton, "เปิดรายละเอียด");
+      uiIcons.setLabel(detailsButton, "chart", "ดูผลวิเคราะห์แปลง");
       detailsButton.addEventListener("click", () => savedParcelPanelActions.onDetails?.(parcel));
       content.appendChild(detailsButton);
     }
