@@ -20,7 +20,7 @@
   const enabled = params.get("liff") === "1";
   const localDevCandidate = !enabled &&
     ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
-    window.location.pathname === "/mapphayao1/frontend/index.html";
+    ["/mapphayao1/frontend/index.html", "/mapphayao1/frontend/prototype.html"].includes(window.location.pathname);
   const localDevBearer = "map-phayao-local-dev";
   const debugEnabled = params.get("liffDebug") === "1";
   const sdkUrl = "https://static.line-scdn.net/liff/edge/2/sdk.js";

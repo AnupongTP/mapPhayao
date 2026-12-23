@@ -4,52 +4,50 @@
   const MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
   const WEEKDAYS = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
   const STATUS = { planning: "กำลังวางแผน", planned: "วางแผนปลูกแล้ว", planted: "กำลังปลูก", harvested: "เก็บเกี่ยวแล้ว" };
-  const STATUS_DELIVERY = { sent: "ส่งแล้ว", read: "เปิดอ่าน", responded: "ตอบกลับ" };
 
   root.ProtoPlan = {
     create(app) {
       let host = null;
+      let routeParcelId = null;
       let showAlternatives = false;
       let historyOpen = false;
-      let saving = false;
       let protectedTap = null;
+      let activityId = null;
       const drafts = new Map();
+      const editing = new Set();
       const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
       const state = () => app.state();
-      const parcels = () => app.allParcels();
-      const parcelById = (id) => parcels().find((parcel) => parcel.id === id);
-      const parcelState = (parcel) => app.parcelState(parcel.id);
-      const cycleFor = (parcel) => parcelState(parcel).cycle || parcel.cycle || { status: "planning", plan: null, activities: [], alerts: {}, history: [] };
-      const waterFor = (parcel) => parcelState(parcel).water || parcel.water || {};
+      const viewById = (id) => app.view(id);
+      const selectedView = () => app.view(routeParcelId || state().selectedParcelId);
       const clone = (value) => JSON.parse(JSON.stringify(value));
       const today = () => app.today();
       const dateIso = (value) => app.logic.dateIso(value);
       const thaiDate = (value) => app.thaiDate(value);
       const number = (value, decimals = 0) => app.thaiNumber(value, decimals);
       const cropName = (crop) => crop === "maize" ? "ข้าวโพด" : "ข้าว";
-      const currentStage = (parcel, cycle) => {
-        const plan = cycle.plan || draftFor(parcel, cycle);
-        const date = cycle.plantedDate || plan[plan.selected || "A"] || state().defaultPlan.A;
-        const stages = app.logic.computeStages(plan.variety || parcel.varietyId, date, app.data);
+      const labelsFor = (crop) => ["วางแผน", "ปลูก", crop === "maize" ? "เจริญเติบโต" : "แตกกอ", crop === "maize" ? "ออกไหม" : "ออกดอก", "เก็บเกี่ยว"];
+      const plannedDate = (cycle) => cycle.plantedDate || cycle.plan?.[cycle.plan.selected || "A"] || null;
+      // null when no growing days are known: nothing may then be worked out from a date.
+      const currentStage = ({ varietyId, cycle }) => {
+        if (!varietyId) return null;
+        const date = plannedDate(cycle) || app.defaultPlan().A;
+        const stages = app.logic.computeStages(varietyId, date, app.data);
+        if (stages.tooLate && cycle.plantedDate) return null;
         return { stages, step: app.logic.currentStage(cycle.status, stages, date, today()), date };
       };
-      const labelForStage = (parcel, cycle, step) => {
-        const labels = ["วางแผน", "ปลูก", cycle.plan?.crop === "maize" || parcel.crop === "maize" ? "เจริญเติบโต" : "แตกกอ", cycle.plan?.crop === "maize" || parcel.crop === "maize" ? "ออกไหม" : "ออกดอก", "เก็บเกี่ยว"];
-        return labels[Math.min(4, Math.max(0, step))];
-      };
+      const labelForStage = (view, step) => labelsFor(view.crop)[Math.min(4, Math.max(0, step))];
+      const varietiesFor = (crop) => Object.entries(app.data.varieties).filter(([, item]) => item.crop === crop && (crop === "rice" || item.type !== "photoperiod"));
 
-      function draftFor(parcel, cycle = cycleFor(parcel)) {
-        if (drafts.has(parcel.id)) return drafts.get(parcel.id);
+      function draftFor(view) {
+        const { parcel, cycle, varietyId } = view;
+        const basis = `${view.source.crop}|${view.source.varietyName}`;
+        const kept = drafts.get(parcel.id);
+        if (kept?.basis === basis) return kept;
         const base = cycle.plan || {};
-        const defaults = state().defaultPlan;
+        const defaults = app.defaultPlan();
         const draft = {
-          crop: base.crop || parcel.crop,
-          variety: base.variety || parcel.varietyId,
-          maizeType: base.maizeType || parcel.maizeType || "feed",
-          method: base.method || parcel.method || (parcel.crop === "maize" ? "หยอดเมล็ด" : "นาดำ"),
-          A: base.A || defaults.A,
-          B: base.B || defaults.B,
-          selected: base.selected || "A",
+          basis, crop: view.crop, variety: varietyId, method: base.method || cycle.method || parcel.method,
+          A: base.A || defaults.A, B: base.B || defaults.B, selected: base.selected || "A",
         };
         drafts.set(parcel.id, draft);
         return draft;
@@ -61,7 +59,7 @@
       }
 
       function comparisonFor(parcel, plan) {
-        const water = waterFor(parcel);
+        const water = parcel.water;
         const history = historyMap(parcel);
         return ["A", "B"].map((key) => {
           const start = app.logic.asDate(plan[key]);
@@ -121,45 +119,34 @@
         return `<div class="proto-gantt"><div class="proto-gantt-months" style="grid-template-columns:${axisStyle}" aria-label="เดือนตั้งแต่เริ่มช่วงถึงเก็บเกี่ยว">${axis.map(({ month, year }) => `<span class="proto-gantt-month" data-proto-gantt-month aria-label="${MONTHS[month - 1]} ${year + 543}">${MONTHS[month - 1]}</span>`).join("")}</div>${rows.map(([label, from, to, risk]) => `<div class="proto-gantt-row"><span class="proto-gantt-label">${label}</span><span class="proto-gantt-track">${bar(from, to, risk)}</span></div>`).join("")}</div><p class="proto-sr-only">ระยะปลูก ${esc(thaiDate(start))} · ${rice ? "ออกดอก" : "ออกไหม"} ${esc(thaiDate(stages.flowerStart))} ถึง ${esc(thaiDate(stages.flowerEnd))} · เก็บเกี่ยว ${esc(thaiDate(stages.harvest))}</p>`;
       }
 
-      function alertsFor(parcel, cycle) {
-        const parcelData = { ...parcel, water: waterFor(parcel) };
-        const alerts = app.logic.evaluateAlerts(parcelData, cycle, today(), Boolean(state().degraded), app.data, {
+      function alertsFor({ parcel, cycle, varietyId }) {
+        if (!varietyId) return [];
+        const alerts = app.logic.evaluateAlerts(parcel, cycle, today(), Boolean(state().degraded), app.data, {
           forecast: app.liveForecast?.(parcel.id),
           history: app.liveHistory?.(parcel.id),
         });
-        return app.visibleAlerts(alerts);
+        // Never warn about a real parcel from sample rain.
+        return app.visibleAlerts(alerts.filter((alert) => !(alert.id === "A2" && alert.source.includes("ข้อมูลสาธิต"))));
       }
 
-      function ensureDelivery(parcel, alerts) {
-        if (!alerts.length) return;
-        const delivery = state().alertDelivery[parcel.id] || (state().alertDelivery[parcel.id] = []);
-        let changed = false;
-        for (const alert of alerts) {
-          if (delivery.some((item) => item.alertId === alert.id)) continue;
-          delivery.push({ alertId: alert.id, status: "sent", sentAt: dateIso(today()) });
-          changed = true;
+      function deliveryRows(cycle, alerts) {
+        const saved = cycle.alerts || {};
+        const rows = alerts.filter((alert) => !saved[alert.id]).map((alert) => ({ id: alert.id, label: "ขึ้นเตือนอยู่", date: dateIso(today()) }));
+        for (const [id, item] of Object.entries(saved)) {
+          rows.push(item.respondedAt ? { id, label: `ตอบกลับ · ${item.response}`, date: item.respondedAt } : { id, label: "เปิดอ่าน", date: item.readAt || item.sentAt });
         }
-        if (changed) app.save();
-      }
-
-      function deliveryRows(parcel) {
-        return (state().alertDelivery[parcel.id] || []).slice().reverse().map((item) => {
-          const label = STATUS_DELIVERY[item.status] || STATUS_DELIVERY.sent;
-          const response = item.status === "responded" && item.response ? ` · ${item.response}` : "";
-          const date = item.respondedAt || item.readAt || item.sentAt;
-          return `<div class="proto-history-item"><strong>${esc(app.data.alertTitles?.[item.alertId] || alertTitle(item.alertId))}</strong><small>${label}${esc(response)} · ${esc(thaiDate(date))}</small></div>`;
-        }).join("");
+        return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)))
+          .map((item) => `<div class="proto-history-item"><strong>${esc(alertTitle(item.id))}</strong><small>${esc(item.label)} · ${esc(thaiDate(item.date))}</small></div>`).join("");
       }
 
       function alertTitle(id) {
         return ({ A1: "น้ำอาจไม่พอช่วงออกดอก", A2: "ฝนน้อย 7 วันข้างหน้า", A3: "ใกล้เก็บเกี่ยว", A4: "เตือนงานในแปลง" })[id] || "การแจ้งเตือน";
       }
 
-      function renderAlerts(parcel, alerts) {
-        ensureDelivery(parcel, alerts);
+      function renderAlerts(cycle, alerts) {
         const rows = alerts.length ? alerts.map((alert) => `<article class="proto-alert" data-proto-alert="${esc(alert.id)}"><div class="proto-alert-content"><span class="proto-alert-icon">${app.icon("warn")}</span><div class="proto-alert-copy"><h3>${esc(alert.title)}</h3><p>${esc(alert.period)} · ${esc(alert.reason)}</p></div></div><div class="proto-alert-actions">${alert.id === "A1" ? `<button class="proto-alert-confirm" data-plan-action="confirm-water">ยืนยันน้ำ</button>` : ""}<button class="proto-alert-action" data-plan-action="alert-detail" data-alert-id="${esc(alert.id)}">เหตุผล</button><button class="proto-alert-action" data-plan-action="alert-snooze" data-alert-id="${esc(alert.id)}">เตือนอีก 3 วัน</button><button class="proto-alert-action" data-plan-action="alert-done" data-alert-id="${esc(alert.id)}">ทำแล้ว</button></div></article>`).join("") : `<p class="proto-empty">ยังไม่มีคำเตือนที่ต้องดำเนินการ</p>`;
-        const history = deliveryRows(parcel);
-        return `<section class="proto-section" aria-label="คำเตือน"><h2 class="proto-section-title">คำเตือน</h2><div class="proto-alert-list">${rows}</div></section><section class="proto-section">${history ? `<button class="proto-history-toggle proto-row" data-plan-action="toggle-alert-history" aria-expanded="${historyOpen}"><span class="proto-row-text"><strong>ประวัติแจ้งเตือน</strong><small>รายการส่งและการตอบกลับ</small></span><span class="proto-row-chevron">${app.icon("chevron-down")}</span></button><div class="proto-history" ${historyOpen ? "" : "hidden"}>${history}</div>` : `<div class="proto-row proto-history-empty"><span class="proto-row-text"><strong>ประวัติแจ้งเตือน</strong><small>ยังไม่มีการแจ้งเตือน</small></span></div>`}</section>`;
+        const history = deliveryRows(cycle, alerts);
+        return `<section class="proto-section" aria-label="คำเตือน"><h2 class="proto-section-title">คำเตือน</h2><div class="proto-alert-list">${rows}</div></section><section class="proto-section">${history ? `<button class="proto-history-toggle proto-row" data-plan-action="toggle-alert-history" aria-expanded="${historyOpen}"><span class="proto-row-text"><strong>ประวัติแจ้งเตือน</strong><small>คำเตือนที่ขึ้นและการตอบกลับ</small></span><span class="proto-row-chevron">${app.icon("chevron-down")}</span></button><div class="proto-history" ${historyOpen ? "" : "hidden"}>${history}</div>` : `<div class="proto-row proto-history-empty"><span class="proto-row-text"><strong>ประวัติแจ้งเตือน</strong><small>ยังไม่มีการแจ้งเตือน</small></span></div>`}</section>`;
       }
 
       function forecastFor(parcel) {
@@ -188,48 +175,90 @@
         return `<section class="proto-section proto-rain-card" aria-label="ฝน 3 วันข้างหน้า"><h2 class="proto-section-title"><span>ฝน 3 วันข้างหน้า</span><span class="proto-section-meta">รวม ${number(total, 1)} มม.</span></h2><div class="proto-rain-list">${rows}</div><p class="proto-source-line">${source}${freshness}</p></section>`;
       }
 
-      function stageBar(parcel, cycle, current) {
-        if (cycle.status !== "planted") return "";
-        const labels = ["ปลูก", "แตกกอ", "ออกดอก", "เก็บเกี่ยว"];
+      function stageBar(view, current) {
+        if (view.cycle.status !== "planted" || !current) return "";
+        const labels = labelsFor(view.crop).slice(1);
         const step = Math.max(0, Math.min(3, current.step - 1));
         return `<div class="proto-progress" aria-hidden="true">${labels.map((_, index) => `<span class="proto-progress-segment ${index < step ? "proto-is-done" : ""} ${index === step ? "proto-is-current" : ""}"></span>`).join("")}</div><ol class="proto-stage-list" aria-label="ระยะการปลูก">${labels.map((label, index) => `<li class="proto-step ${index < step ? "proto-is-done" : ""} ${index === step ? "proto-is-current" : ""}"><span>${label}</span></li>`).join("")}</ol>`;
       }
 
-      function actionFor(parcel, cycle, current) {
-        return app.parcels.nextAction(parcelState(parcel), current.step, today());
+      function actionFor(view, current) {
+        if (!view.varietyId && ["planned", "planted"].includes(view.cycle.status)) return { id: "chooseVariety", label: "เลือกพันธุ์ที่ใช้คำนวณ" };
+        return app.parcels.nextAction(view, current?.step || 0, today());
       }
 
-      function renderNowAction(parcel, cycle, current, action) {
+      const canChangeAnswer = (view) => view.saved && view.cycle.status !== "harvested" && !view.cycle.history.length
+        && Boolean(view.parcel.plantingDate) && view.parcel.plantingDate <= dateIso(new Date());
+
+      const answerButtons = (parcel) => `<div class="proto-answer-actions"><button class="proto-button proto-button-primary proto-primary-cta" data-plan-action="answer-planted">ปลูกแล้ว ตั้งแต่ ${esc(thaiDate(parcel.plantingDate))}</button><button class="proto-button proto-button-neutral" data-plan-action="answer-not-planted">ยังไม่ได้ปลูก</button></div>`;
+
+      function renderQuestion({ parcel }) {
+        return `<section class="proto-section proto-status-card" aria-label="แปลงนี้ปลูกแล้วหรือยัง"><h2 class="proto-status-title">แปลงนี้ปลูกแล้วหรือยัง</h2><p class="proto-copy">วันที่ปลูกในข้อมูลแปลงคือ ${esc(thaiDate(parcel.plantingDate))} ตอบก่อน ระบบจึงจะบอกระยะและคำเตือนได้ถูก</p>${answerButtons(parcel)}</section>`;
+      }
+
+      function renderVarietyPicker(view) {
+        const options = varietiesFor(view.crop).map(([id, item]) => `<option value="${esc(id)}">${esc(item.name)}</option>`).join("");
+        return `<section class="proto-section proto-status-card" aria-label="เลือกพันธุ์ที่ใช้คำนวณ"><p class="proto-eyebrow">ตอนนี้ควรทำอะไร</p><h2 class="proto-status-title">เลือกพันธุ์ที่ใช้คำนวณ</h2><p class="proto-copy">ระบบยังไม่มีอายุของพันธุ์ ${esc(view.parcel.varietyName || "ที่ปลูก")} เลือกพันธุ์ที่อายุใกล้กันที่สุด</p><label class="proto-field">พันธุ์ที่ใช้คำนวณ<select name="calcVariety"><option value="">— เลือกพันธุ์ —</option>${options}</select></label><button class="proto-button proto-button-primary proto-primary-cta" data-plan-action="save-variety">บันทึกพันธุ์</button></section>`;
+      }
+
+      function renderNowAction(view, current, action) {
         const summary = action.id === "confirmWater" ? "ยืนยันแหล่งน้ำและช่วงที่เข้าถึงได้ของแปลงนี้"
           : action.id === "choosePlan" ? "เลือกช่วงปลูกที่เหมาะกับพันธุ์และน้ำที่มี"
             : action.id === "confirmPlanting" ? "วันที่จริงช่วยให้คำเตือนและช่วงเก็บเกี่ยวตรงขึ้น"
-              : action.id === "logActivity" ? `จดงานที่ทำในแปลง · ${labelForStage(parcel, cycle, current.step)}`
+              : action.id === "logActivity" ? `จดงานที่ทำในแปลง · ${labelForStage(view, current.step)}`
                 : action.id === "recordSale" ? "บันทึกน้ำหนัก ราคา และต้นทุนหลังเก็บเกี่ยว"
                   : "รอบก่อนเก็บไว้ในประวัติแล้ว";
-        return `<section class="proto-section proto-status-card" aria-label="ตอนนี้ควรทำอะไร"><p class="proto-eyebrow">ตอนนี้ควรทำอะไร</p><h2 class="proto-status-title">${esc(action.label)}</h2><p class="proto-copy">${esc(summary)}</p>${stageBar(parcel, cycle, current)}<button class="proto-button proto-button-primary proto-primary-cta" data-plan-action="next-action" data-action-id="${action.id}">${app.icon(action.id === "confirmWater" ? "drop" : action.id === "newCycle" ? "add" : action.id === "logActivity" ? "add" : action.id === "recordSale" ? "harvest" : action.id === "confirmPlanting" ? "confirm" : "calendar")}${esc(action.label)}</button></section>`;
+        return `<section class="proto-section proto-status-card" aria-label="ตอนนี้ควรทำอะไร"><p class="proto-eyebrow">ตอนนี้ควรทำอะไร</p><h2 class="proto-status-title">${esc(action.label)}</h2><p class="proto-copy">${esc(summary)}</p>${stageBar(view, current)}<button class="proto-button proto-button-primary proto-primary-cta" data-plan-action="next-action" data-action-id="${action.id}">${app.icon(action.id === "confirmWater" ? "drop" : action.id === "newCycle" ? "add" : action.id === "logActivity" ? "add" : action.id === "recordSale" ? "harvest" : action.id === "confirmPlanting" ? "confirm" : "calendar")}${esc(action.label)}</button></section>`;
       }
 
-      function planSection(parcel, cycle) {
-        const plan = draftFor(parcel, cycle);
+      function planSection(view) {
+        const { parcel, cycle } = view;
+        const activePlan = cycle.plan && !editing.has(parcel.id) ? cycle.plan : null;
+        if (["planted", "harvested"].includes(cycle.status)) return plantedSection(view);
+        const plan = activePlan ? { ...activePlan, crop: view.crop, variety: view.varietyId, B: activePlan.B || activePlan.A } : draftFor(view);
         const rice = plan.crop === "rice";
-        const varieties = Object.entries(app.data.varieties).filter(([, item]) => item.crop === plan.crop && (rice || item.type !== "photoperiod"));
-        if (!varieties.some(([id]) => id === plan.variety)) plan.variety = varieties[0]?.[0] || parcel.varietyId;
+        const varieties = varietiesFor(plan.crop);
+        const variety = app.data.varieties[plan.variety];
+        if (activePlan && !variety) return `<section class="proto-section" aria-label="แผนปลูก" data-plan-section="plan"><h2 class="proto-section-title">แผนปลูก</h2><div class="proto-detail-row"><span>วันปลูกตามแผน</span><strong>${esc(thaiDate(plannedDate(cycle)))}</strong></div></section>`;
+        const unknownName = plan.crop === view.source.crop && !view.source.varietyId && view.source.varietyName;
+        const varietyField = `<label class="proto-field">${variety && !unknownName ? "พันธุ์" : "เลือกพันธุ์ที่ใช้คำนวณ"}<select name="variety" data-plan-input="variety" required>${variety ? "" : `<option value="" selected>— เลือกพันธุ์ —</option>`}${varieties.map(([id, item]) => `<option value="${esc(id)}" ${plan.variety === id ? "selected" : ""}>${esc(item.name)}</option>`).join("")}</select></label>${unknownName ? `<p class="proto-hint">พันธุ์ในข้อมูลแปลง: ${esc(unknownName)} · ระบบยังไม่มีอายุของพันธุ์นี้</p>` : ""}`;
+        const methods = rice ? ["นาดำ", "นาหว่าน"] : ["หยอดเมล็ด"];
+        const methodOptions = methods.map((method) => `<option ${plan.method === method ? "selected" : ""}>${method}</option>`).join("");
+        const cropField = `<label class="proto-field">พืช<select name="crop" data-plan-input="crop"><option value="rice" ${rice ? "selected" : ""}>ข้าว</option><option value="maize" ${!rice ? "selected" : ""}>ข้าวโพดเลี้ยงสัตว์</option></select></label>`;
+        const methodField = `<label class="proto-field">วิธีปลูก<select name="method" data-plan-input="method">${methodOptions}</select></label>`;
+        if (!variety) return `<section class="proto-section" aria-label="แผนปลูก" data-plan-section="plan"><h2 class="proto-section-title">แผนปลูก</h2><div class="proto-form-grid">${cropField}${varietyField}${methodField}</div><p class="proto-plan-recommendation">เลือกพันธุ์ก่อน แล้วระบบจะบอกช่วงปลูกและวันเก็บเกี่ยว</p></section>`;
         const comparison = comparisonFor(parcel, plan);
         const selected = comparison.find((item) => item.key === plan.selected) || comparison[0];
-        const activePlan = cycle.plan;
-        const variety = app.data.varieties[plan.variety] || app.data.varieties[parcel.varietyId];
-        const guidance = variety?.type === "photoperiod" ? "พันธุ์ไวต่อช่วงแสง · ออกดอกตามฤดู" : `อายุประมาณ ${variety?.harvestDays || "—"} วัน`;
+        const varietyDays = variety?.harvestRange ? variety.harvestRange.join("–")
+          : variety?.dry ? `${variety.harvestDays} วัน (นาปี) หรือ ${variety.dry.harvestDays}` : variety?.harvestDays || "—";
+        const guidance = `${variety?.type === "photoperiod" ? "พันธุ์ไวต่อช่วงแสง · ออกดอกตามฤดู" : `อายุประมาณ ${varietyDays} วัน`}${variety?.unverified ? " · ยังไม่ยืนยัน" : ""}`;
         const source = variety?.source || "ค่าตั้งต้น";
+        const sourceHtml = variety?.sourceUrl ? `<a class="proto-source-link" href="${esc(variety.sourceUrl)}" target="_blank" rel="noopener">${esc(source)}</a>` : esc(source);
         const coverage = selected.result.coverage === "enough" ? "น้ำพอ" : selected.result.coverage === "none" ? "ควรตรวจน้ำ" : "ควรยืนยันน้ำ";
         const rain = selected.result.overlap ? selected.result.overlap.label : "ฝนไม่ชนช่วงเสี่ยง";
-        const recommendation = `แนะนำปลูก ${thaiDate(selected.start)}–${thaiDate(app.logic.addDays(selected.start, 6))} · ${rain} · ${coverage}`;
+        const recommendation = selected.result.stages.tooLate ? `${selected.result.stages.warning} · เลือกวันที่ปลูกใหม่` : `แนะนำปลูก ${thaiDate(selected.start)}–${thaiDate(app.logic.addDays(selected.start, 6))} · ${rain} · ${coverage}`;
         const selectedSaved = activePlan && activePlan[activePlan.selected || "A"];
         const savedDetails = selectedSaved ? (() => {
-          const result = app.logic.comparePlan(activePlan.variety || parcel.varietyId, selectedSaved, waterFor(parcel), app.data.riskWindows, app.data, historyMap(parcel));
-          return `<div class="proto-plan-date-list"><div class="proto-detail-row"><span>วันปลูกตามแผน</span><strong>${esc(thaiDate(selectedSaved))}</strong></div><div class="proto-detail-row"><span>${rice ? "ออกดอก" : "ออกไหม"}</span><strong>${esc(thaiDate(result.stages.flowerStart))}–${esc(thaiDate(result.stages.flowerEnd))}</strong></div><div class="proto-detail-row"><span>เก็บเกี่ยวคาดหมาย</span><strong>${esc(thaiDate(result.stages.harvest))}</strong></div></div>`;
+          const result = app.logic.comparePlan(plan.variety, selectedSaved, parcel.water, app.data.riskWindows, app.data, historyMap(parcel));
+          if (result.stages.tooLate) return `<div class="proto-plan-date-list"><div class="proto-detail-row"><span>วันปลูกตามแผน</span><strong>${esc(thaiDate(selectedSaved))}</strong></div></div><p class="proto-plan-recommendation">${esc(result.stages.warning)} · ปรับช่วงปลูกหรือพันธุ์</p>`;
+          return `<div class="proto-plan-date-list"><div class="proto-detail-row"><span>วันปลูกตามแผน</span><strong>${esc(thaiDate(selectedSaved))}</strong></div><div class="proto-detail-row"><span>${rice ? "ออกดอก" : "ออกไหม"}</span><strong>${esc(thaiDate(result.stages.flowerStart))}–${esc(thaiDate(result.stages.flowerEnd))}</strong></div><div class="proto-detail-row"><span>เก็บเกี่ยวคาดหมาย</span><strong>${esc(harvestText(result.stages))}</strong></div></div>`;
         })() : "";
         const alternatives = `<div class="proto-plan-alternatives" ${showAlternatives ? "" : "hidden"}><div class="proto-plan-grid">${comparison.map((item) => planTile(parcel, plan, item)).join("")}</div>${historyMap(parcel) ? `<p class="proto-hint">ปีเสี่ยงนับจากฝนรายวัน 10 ปี · ${esc(source)}</p>` : `<p class="proto-hint">ช่วงเสี่ยงใช้ข้อมูลสาธิต · ${esc(source)}</p>`}${compareGrid(parcel, plan, comparison)}<section class="proto-section proto-plan-timeline"><h3 class="proto-section-title">ระยะสำคัญของช่วง ${selected.key}</h3>${gantt(selected, rice)}</section></div>`;
-        return `<section class="proto-section" aria-label="แผนปลูก" data-plan-section="plan"><h2 class="proto-section-title">แผนปลูก</h2>${activePlan ? `<p class="proto-copy">บันทึกแผนแล้ว · ${esc(rice ? "ข้าว" : "ข้าวโพด")}พันธุ์${esc(variety?.name || "ไม่ระบุ")}</p>${savedDetails}<button class="proto-button proto-button-neutral proto-plan-edit" data-plan-action="edit-plan">ปรับช่วงปลูก</button>` : `<div class="proto-form-grid"><label class="proto-field">พืช<select name="crop" data-plan-input="crop"><option value="rice" ${rice ? "selected" : ""}>ข้าว</option><option value="maize" ${!rice ? "selected" : ""}>ข้าวโพด</option></select></label><label class="proto-field">พันธุ์<select name="variety" data-plan-input="variety">${varieties.map(([id, item]) => `<option value="${esc(id)}" ${plan.variety === id ? "selected" : ""}>${esc(item.name)}</option>`).join("")}</select></label>${!rice ? `<label class="proto-field">ชนิดข้าวโพด<select name="maizeType" data-plan-input="maize-type"><option value="feed" ${plan.maizeType === "feed" ? "selected" : ""}>ข้าวโพดเลี้ยงสัตว์</option><option value="sweet" disabled>ข้าวโพดหวาน · ยังไม่มีเกณฑ์</option></select></label>` : ""}<label class="proto-field">วิธีปลูก<select name="method" data-plan-input="method">${(rice ? ["นาดำ", "นาหว่าน"] : ["หยอดเมล็ด"]).map((method) => `<option ${plan.method === method ? "selected" : ""}>${method}</option>`).join("")}</select></label><p class="proto-hint">${esc(guidance)} · เกณฑ์จาก ${esc(source)}</p></div><p class="proto-plan-recommendation">${esc(recommendation)}</p><div class="proto-plan-actions"><button class="proto-button proto-button-primary proto-primary-cta" data-plan-action="use-window">${app.icon("confirm")}ใช้ช่วงนี้</button><button class="proto-link-button" data-plan-action="show-alternatives" aria-expanded="${showAlternatives}">${showAlternatives ? "ซ่อนทางเลือกอื่น" : "ดูทางเลือกอื่น (ช่วง A/B และเหตุผล)"}</button></div>${alternatives}`}</section>`;
+        return `<section class="proto-section" aria-label="แผนปลูก" data-plan-section="plan"><h2 class="proto-section-title">แผนปลูก</h2>${activePlan ? `<p class="proto-copy">${view.saved ? "บันทึกแผนแล้ว" : "วันที่จากข้อมูลแปลง"} · ${esc(cropName(plan.crop))}พันธุ์ ${esc(view.varietyLabel)}</p>${savedDetails}<button class="proto-button proto-button-neutral proto-plan-edit" data-plan-action="edit-plan">ปรับช่วงปลูก</button>` : `<div class="proto-form-grid">${cropField}${varietyField}${methodField}<p class="proto-hint">${esc(guidance)} · เกณฑ์จาก ${sourceHtml}</p></div><p class="proto-plan-recommendation">${esc(recommendation)}</p><div class="proto-plan-actions"><button class="proto-button proto-button-primary proto-primary-cta" data-plan-action="use-window">${app.icon("confirm")}ใช้ช่วงนี้</button><button class="proto-link-button" data-plan-action="show-alternatives" aria-expanded="${showAlternatives}">${showAlternatives ? "ซ่อนทางเลือกอื่น" : "ดูทางเลือกอื่น (ช่วง A/B และเหตุผล)"}</button></div>${alternatives}`}</section>`;
+      }
+
+      function harvestText(stages) {
+        return dateIso(stages.harvestFrom) === dateIso(stages.harvestTo) ? `ประมาณ ${thaiDate(stages.harvest)}`
+          : `ประมาณ ${thaiDate(stages.harvestFrom)}–${thaiDate(stages.harvestTo)}`;
+      }
+
+      function plantedSection(view) {
+        const { cycle, varietyId } = view;
+        const computed = varietyId ? app.logic.computeStages(varietyId, cycle.plantedDate, app.data) : null;
+        const stages = computed && !computed.tooLate ? computed : null;
+        const late = computed?.tooLate ? `<p class="proto-plan-recommendation">${esc(computed.warning)} · ยังคำนวณวันเก็บเกี่ยวไม่ได้ ตรวจวันที่ปลูกหรือพันธุ์อีกครั้ง</p>` : "";
+        const row = (label, value) => `<div class="proto-detail-row"><span>${label}</span><strong>${esc(value)}</strong></div>`;
+        return `<section class="proto-section" aria-label="แผนปลูก" data-plan-section="plan"><h2 class="proto-section-title">รอบปลูกนี้</h2><p class="proto-copy">${esc(cropName(view.crop))}พันธุ์ ${esc(view.varietyLabel)}</p><div class="proto-plan-date-list">${row("วันปลูกจริง", thaiDate(cycle.plantedDate))}${stages ? `${row(view.crop === "maize" ? "ออกไหม" : "ออกดอก", `ประมาณ ${thaiDate(stages.flowerStart)}–${thaiDate(stages.flowerEnd)}`)}${row("เก็บเกี่ยวคาดหมาย", harvestText(stages))}` : ""}</div>${late}<p class="proto-hint">วันปลูกนี้ใช้กับแผนปลูกเท่านั้น ไม่เปลี่ยนวันที่ในข้อมูลแปลง</p></section>`;
       }
 
       function activityLabel(type) {
@@ -241,7 +270,7 @@
         const rows = activities.length ? activities.map((item) => {
           const type = app.data.activityTypes.find((entry) => entry.id === item.type);
           const glyph = type?.icon === "water" ? "drop" : type?.icon || "info";
-          return `<article class="proto-activity-item"><span class="proto-row-icon">${app.icon(glyph)}</span><span class="proto-activity-copy"><strong>${esc(activityLabel(item.type))}</strong><small>${esc(thaiDate(item.date))}${item.note ? ` · ${esc(item.note)}` : ""}</small></span>${Number.isFinite(Number(item.costBaht)) ? `<strong class="proto-activity-cost">${number(item.costBaht)} บาท</strong>` : ""}</article>`;
+          return `<article class="proto-activity-item"><span class="proto-row-icon">${app.icon(glyph)}</span><span class="proto-activity-copy"><strong>${esc(activityLabel(item.type))}</strong><small>${esc(thaiDate(item.date))}${item.note ? ` · ${esc(item.note)}` : ""}</small></span>${item.costBaht != null && Number.isFinite(Number(item.costBaht)) ? `<strong class="proto-activity-cost">${number(item.costBaht)} บาท</strong>` : ""}</article>`;
         }).join("") : `<p class="proto-empty">ยังไม่มีงานที่บันทึกในรอบนี้</p>`;
         return `<section class="proto-section" aria-label="งานในแปลง"><div class="proto-section-heading"><h2 class="proto-section-title">งานในแปลง</h2><button class="proto-button proto-button-neutral" data-plan-action="add-activity">+ บันทึกงาน</button></div><div class="proto-activity-list">${rows}</div></section>`;
       }
@@ -256,258 +285,246 @@
         return `<div class="proto-cycle-summary" aria-label="สรุปผลรอบนี้"><h3 class="proto-section-title">สรุปผลรอบนี้</h3><dl class="proto-output-list"><div class="proto-output-pair"><dt>ผลผลิต</dt><dd>${number(harvest.yieldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ขายแล้ว</dt><dd>${number(harvest.soldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ผู้ซื้อ</dt><dd>${esc(harvest.buyer || "ยังไม่ระบุ")}</dd></div><div class="proto-output-pair"><dt>รายรับ</dt><dd>${number(revenue)} บาท</dd></div><div class="proto-output-pair"><dt>ต้นทุน</dt><dd>${number(cost)} บาท</dd></div><div class="proto-output-pair"><dt>กำไร (จากที่ขายได้จริง)</dt><dd>${number(profit)} บาท</dd></div><div class="proto-output-pair"><dt>กำไรต่อไร่</dt><dd>${number(rai > 0 ? profit / rai : 0)} บาท/ไร่</dd></div></dl></div>`;
       }
 
-      function saleSection(cycle, parcel) {
-        const button = cycle.status === "harvested" ? "ดูผลที่บันทึกแล้ว" : "บันทึกผลผลิตและการขาย";
-        return `<section class="proto-section" aria-label="ผลผลิตและการขาย"><h2 class="proto-section-title">ผลผลิตและการขาย</h2>${saleSummary(cycle, parcel)}${cycle.status === "planted" && currentStage(parcel, cycle).step >= 4 ? `<button class="proto-button proto-button-neutral" data-plan-action="open-sale">${button}</button>` : ""}</section>`;
+      function saleSection(view, current) {
+        const { cycle, parcel } = view;
+        return `<section class="proto-section" aria-label="ผลผลิตและการขาย"><h2 class="proto-section-title">ผลผลิตและการขาย</h2>${saleSummary(cycle, parcel)}${cycle.status === "planted" && (!current || current.step >= 4) ? `<button class="proto-button proto-button-neutral" data-plan-action="open-sale">บันทึกผลผลิตและการขาย</button>` : ""}</section>`;
       }
 
-      function rotationOptions(parcel, cycle) {
-        const plan = cycle.plan || draftFor(parcel, cycle);
-        const item = app.logic.comparePlan(plan.variety || parcel.varietyId, plan[plan.selected || "A"], waterFor(parcel), app.data.riskWindows, app.data, historyMap(parcel));
-        const nextDate = app.logic.defaultPlanStarts(app.logic.addDays(item.stages.harvest, 30)).A;
-        const options = app.data.rotationOptions.map((option) => {
-          const result = app.logic.rotationFits(item.stages.harvest, nextDate, option, waterFor(parcel));
-          return `<div class="proto-rotation-option"><div class="proto-rotation-head"><strong>${esc(option.name)} · ${option.days} วัน</strong><span class="proto-status-pill ${result.fits ? "proto-tag-ok" : "proto-tag-pending"}">${result.fits ? "มีช่วงเวลาพอ" : "ช่วงเวลาไม่พอ"}</span></div><span class="proto-rotation-summary">ว่าง ${number(result.gapDays)} วันหลังหักเตรียมแปลง · น้ำ: ${result.waterOk ? "พอ" : "ต้องยืนยัน"}</span><span class="proto-small">ต้องยืนยันก่อน: ผู้รับซื้อ, น้ำปลายฤดู</span></div>`;
-        }).join("");
+      function rotationSection(view) {
+        if (!view.varietyId || !currentStage(view)) return "";
         return `<section class="proto-section" aria-label="พืชหมุนเวียน"><div class="proto-section-heading"><h2 class="proto-section-title">พืชหมุนเวียน</h2><button class="proto-button proto-button-neutral" data-plan-action="rotation">ดูพืชที่เหมาะ</button></div><p class="proto-hint">ตรวจช่วงว่างหลังเก็บเกี่ยวและความพร้อมของน้ำ</p></section>`;
       }
 
       function pastCycles(cycle) {
-        const history = (cycle.history || []).slice().reverse();
+        const history = cycle.history;
         if (!history.length) return `<p class="proto-empty">ยังไม่มีรอบปลูกก่อนหน้า</p>`;
         return `<div class="proto-past-cycles">${history.map((item) => {
-          const crop = item.plan?.crop || item.crop || "rice";
+          const crop = item.crop;
           const harvest = item.harvest || {};
           const summary = harvest.yieldKg ? `${number(harvest.yieldKg)} กก. · ขาย ${number(harvest.soldKg)} กก. · กำไร ${number((Number(harvest.soldKg || 0) * Number(harvest.priceBahtPerTon || 0) / 1000) - Number(harvest.actualCostBaht || 0))} บาท` : "ยังไม่มีผลผลิตที่บันทึก";
-          return `<article class="proto-past-cycle"><strong>${esc(item.label || app.logic.seasonLabel(crop, item.plantedDate || item.completedAt || today()))} · ${cropName(crop)}</strong><span>${esc(item.plantedDate ? `ปลูก ${thaiDate(item.plantedDate)}` : "ไม่ระบุวันปลูก")}${item.completedAt ? ` · เก็บเกี่ยว ${esc(thaiDate(item.completedAt))}` : ""}</span><small>${summary}</small></article>`;
+          return `<article class="proto-past-cycle"><strong>${esc(app.logic.seasonLabel(crop, item.plantedDate || item.completedAt || today()))} · ${cropName(crop)}</strong><span>${esc(item.plantedDate ? `ปลูก ${thaiDate(item.plantedDate)}` : "ไม่ระบุวันปลูก")}${item.completedAt ? ` · เก็บเกี่ยว ${esc(thaiDate(item.completedAt))}` : ""}</span><small>${summary}</small></article>`;
         }).join("")}</div>`;
+      }
+
+      function listStatus(view, current, action) {
+        const storeStatus = app.store.getStatus();
+        if (!view.supported) return { text: "ยังวางแผนพืชนี้ไม่ได้" };
+        if (["idle", "loading"].includes(storeStatus)) return { text: "กำลังโหลดแผน" };
+        if (storeStatus === "failed") return { text: "โหลดแผนไม่ได้" };
+        if (view.unanswered) return { text: "ยังไม่ได้ตอบว่าปลูกหรือยัง", needs: true };
+        const needed = { chooseVariety: "ต้องเลือกพันธุ์", confirmWater: "ต้องยืนยันน้ำ", confirmPlanting: "ต้องยืนยันวันปลูก", recordSale: "ถึงช่วงเก็บเกี่ยว" }[action.id];
+        if (needed) return { text: needed, needs: true };
+        const { status, plantedDate } = view.cycle;
+        if (status === "planted" && !current) return { text: "ปลูกแล้ว" };
+        if (status === "planted") return { text: `${labelForStage(view, current.step)} · วันที่ ${number(Math.max(1, Math.floor((today() - app.logic.asDate(plantedDate)) / 86400000)))}` };
+        return { text: STATUS[status] };
       }
 
       function renderList(target) {
         host = target;
+        routeParcelId = null;
         bind();
-        const rows = parcels().map((parcel) => {
-          const cycle = cycleFor(parcel);
-          const current = currentStage(parcel, cycle);
-          const action = actionFor(parcel, cycle, current);
-          const needs = ["confirmWater", "confirmPlanting", "recordSale"].includes(action.id);
-          const status = action.id === "confirmWater" ? "ต้องยืนยันน้ำ"
-            : action.id === "confirmPlanting" ? "ต้องยืนยันวันปลูก"
-              : action.id === "recordSale" ? "ถึงช่วงเก็บเกี่ยว"
-                : cycle.status === "planted" ? `${labelForStage(parcel, cycle, current.step)} · วันที่ ${number(Math.max(1, Math.floor((today() - app.logic.asDate(cycle.plantedDate)) / 86400000)))}`
-                  : cycle.status === "harvested" ? "เก็บเกี่ยวแล้ว"
-                    : cycle.status === "planned" ? "วางแผนปลูกแล้ว" : "กำลังวางแผน";
-          return { parcel, needs, status };
+        const blocked = app.gate();
+        if (blocked) { target.innerHTML = `<div class="proto-pane">${blocked}</div>`; return; }
+        const rows = app.allParcels().map(({ id }) => {
+          const view = viewById(id);
+          const current = currentStage(view);
+          return { parcel: view.source, view, ...listStatus(view, current, actionFor(view, current)) };
         });
-        const ordered = app.parcels.orderParcelList(rows);
-        const content = ordered.length ? ordered.map(({ parcel, status }) => `<button class="proto-plan-list-row" data-plan-parcel="${esc(parcel.id)}"><span class="proto-plan-list-icon">${app.icon("parcels")}</span><span class="proto-plan-list-copy"><strong>${esc(parcel.name)}</strong><small>${esc(cropName(cycleFor(parcel).plan?.crop || parcel.crop))} · ${esc(parcel.areaText)}</small></span><span class="proto-status-pill ${status.startsWith("ต้อง") || status.startsWith("ถึง") ? "proto-tag-pending" : "proto-tag-neutral"}">${esc(status)}</span></button>`).join("") : `<div class="proto-empty-state"><h2>ยังไม่มีแปลง</h2><p>เจ้าหน้าที่หรือลูกหลานช่วยวาดแปลงบนแผนที่ได้</p><button class="proto-button proto-button-primary" data-plan-action="draw-parcel">วาดแปลงบนแผนที่</button></div>`;
+        const content = app.parcels.orderParcelList(rows).map(({ parcel, view, text, needs }) => `<button class="proto-plan-list-row" data-plan-parcel="${esc(parcel.id)}"><span class="proto-plan-list-icon">${app.icon("parcels")}</span><span class="proto-plan-list-copy"><strong>${esc(parcel.name)}</strong><small>${esc(view.supported ? cropName(view.crop) : parcel.cropLabel)} · ${esc(parcel.areaText)}</small></span><span class="proto-status-pill ${needs ? "proto-tag-pending" : "proto-tag-neutral"}">${esc(text)}</span></button>`).join("");
         target.innerHTML = `<div class="proto-pane"><section class="proto-section" aria-label="แปลงของฉัน"><h2 class="proto-section-title">แปลงของฉัน</h2><div class="proto-plan-list">${content}</div></section></div>`;
       }
 
       function renderParcel(target, id) {
+        const view = viewById(id);
+        if (!view) return renderList(target);
         host = target;
+        routeParcelId = id;
         bind();
-        const parcel = parcelById(id);
-        if (!parcel) return renderList(target);
-        const cycle = cycleFor(parcel);
-        const current = currentStage(parcel, cycle);
-        const action = actionFor(parcel, cycle, current);
-        const alerts = alertsFor(parcel, cycle);
-        const stage = labelForStage(parcel, cycle, current.step);
-        const season = app.logic.seasonLabel(cycle.plan?.crop || parcel.crop, cycle.plantedDate || cycle.plan?.[cycle.plan?.selected || "A"] || state().defaultPlan.A);
-        const activities = activitiesSection(cycle);
-        target.innerHTML = `<div class="proto-pane proto-plan-page"><header class="proto-plan-page-header"><button class="proto-plan-back" data-plan-action="back-list" aria-label="กลับไปแปลงของฉัน">${app.icon("undo")}</button><div><h2>${esc(parcel.name)}</h2><p>${esc(season)} · ${esc(STATUS[cycle.status] || "กำลังวางแผน")}</p></div></header>
-          ${renderNowAction(parcel, cycle, current, action)}
-          ${renderAlerts(parcel, alerts)}
-          ${renderRain(parcel)}
-
-          ${planSection(parcel, cycle)}
-
-          ${activities}
-          ${saleSection(cycle, parcel)}
-          ${rotationOptions(parcel, cycle)}
+        const { source, cycle } = view;
+        const storeStatus = app.store.getStatus();
+        const page = (subtitle, body) => { target.innerHTML = `<div class="proto-pane proto-plan-page"><header class="proto-plan-page-header"><button class="proto-plan-back" data-plan-action="back-list" aria-label="กลับไปแปลงของฉัน">${app.icon("undo")}</button><div><h2>${esc(source.name)}</h2><p>${esc(subtitle)}</p></div></header>${body}</div>`; };
+        const basics = [source.cropLabel, source.varietyName, source.areaText].filter(Boolean).join(" · ");
+        const note = (title, text) => `<section class="proto-section"><h2 class="proto-section-title">${title}</h2><p class="proto-copy">${text}</p></section>`;
+        if (!view.supported) return page(basics, `${note("ยังวางแผนพืชนี้ไม่ได้", "ตอนนี้วางแผนได้เฉพาะข้าวและข้าวโพดเลี้ยงสัตว์")}${renderRain(source)}`);
+        if (["idle", "loading"].includes(storeStatus)) return page(basics, `${note("กำลังโหลดแผน…", "รอสักครู่")}${renderRain(source)}`);
+        // Without the saved answers, asking or guessing here could contradict them.
+        if (storeStatus === "failed") return page(basics, renderRain(source));
+        if (view.unanswered) return page(basics, `${renderQuestion(view)}${renderRain(source)}`);
+        const current = currentStage(view);
+        const action = actionFor(view, current);
+        const season = app.logic.seasonLabel(view.crop, plannedDate(cycle) || app.defaultPlan().A);
+        return page(`${season} · ${STATUS[cycle.status]}`, `${action.id === "chooseVariety" ? renderVarietyPicker(view) : renderNowAction(view, current, action)}
+          ${canChangeAnswer(view) ? `<button class="proto-link-button proto-change-answer" data-plan-action="change-answer">เปลี่ยนคำตอบว่าปลูกแล้วหรือยัง</button>` : ""}
+          ${renderAlerts(cycle, alertsFor(view))}
+          ${renderRain(source)}
+          ${planSection(view)}
+          ${activitiesSection(cycle)}
+          ${saleSection(view, current)}
+          ${rotationSection(view)}
           <section class="proto-section" aria-label="รอบปลูกก่อนหน้า"><h2 class="proto-section-title">รอบปลูกก่อนหน้า</h2>${pastCycles(cycle)}</section>
-          <p class="proto-footer">ข้อมูลสาธิต · บันทึกในเครื่องนี้เท่านั้น</p></div>`;
+          <p class="proto-footer">บันทึกกับบัญชีของคุณ · เกณฑ์สาธิต v0.1 — ยังไม่ผ่านผู้เชี่ยวชาญ</p>`);
+      }
+
+      const field = (name) => document.querySelector(`.proto-overlay [name="${name}"]`)?.value || "";
+
+      async function saveAnswer(view, planted, button) {
+        const { source, cycle: shown } = view;
+        // The same answer again changes nothing, and must not wipe a saved plan.
+        if (view.saved && planted === (shown.status === "planted") && (!planted || shown.plantedDateSource === "parcel")) return app.closeOverlay();
+        const saved = await app.runSave(button, () => app.saveCycle(source, (cycle) => {
+          const variety = cycle.plan?.variety || cycle.calcVariety || (cycle.crop === source.crop ? source.varietyId : null);
+          const base = { ...cycle, calcVariety: variety, plan: null };
+          return planted
+            ? { ...base, status: "planted", plantedDate: source.plantingDate, plantedDateSource: "parcel", harvestDate: app.harvestDateFor(variety, source.plantingDate) }
+            : { ...base, status: "planning", plantedDate: null, plantedDateSource: null, harvestDate: null };
+        }), planted ? "บันทึกว่าปลูกแล้ว" : "บันทึกว่ายังไม่ได้ปลูก");
+        if (saved) { drafts.delete(source.id); editing.delete(source.id); app.render(); }
+      }
+
+      function saveVariety({ source }, button) {
+        const variety = host.querySelector('[name="calcVariety"]')?.value;
+        if (!variety) return app.showToast("เลือกพันธุ์ก่อน");
+        return app.runSave(button, () => app.saveCycle(source, (cycle) => ({
+          ...cycle, calcVariety: variety, plan: cycle.plan ? { ...cycle.plan, variety } : null,
+          harvestDate: app.harvestDateFor(variety, cycle.plantedDate),
+        })), "บันทึกพันธุ์ที่ใช้คำนวณแล้ว");
+      }
+
+      function startNewCycle({ source }, button) {
+        return app.runSave(button, async () => {
+          await app.store.closeCycle(source.id);
+          drafts.delete(source.id);
+        }, "เริ่มรอบใหม่แล้ว");
       }
 
       function openAlert(id) {
-        const parcel = parcelById(state().selectedParcelId);
-        const cycle = cycleFor(parcel);
-        const alert = alertsFor(parcel, cycle).find((item) => item.id === id);
+        const view = selectedView();
+        const alert = alertsFor(view).find((item) => item.id === id);
         if (!alert) return;
-        const item = (state().alertDelivery[parcel.id] || []).find((row) => row.alertId === id);
-        if (item && item.status === "sent") {
-          item.status = "read";
-          item.readAt = dateIso(today());
-        } else if (!item) {
-          state().alertDelivery[parcel.id] = state().alertDelivery[parcel.id] || [];
-          state().alertDelivery[parcel.id].push({ alertId: id, status: "read", sentAt: dateIso(today()), readAt: dateIso(today()) });
+        if (view.saved && !view.cycle.alerts[id]?.readAt) {
+          const day = dateIso(today());
+          app.saveQuietly(view.source, (cycle) => ({ ...cycle, alerts: { ...cycle.alerts, [id]: { sentAt: day, ...cycle.alerts[id], readAt: day } } }));
         }
-        cycle.alerts = cycle.alerts || {};
-        cycle.alerts[id] = { ...(cycle.alerts[id] || {}), opened: true, sentAt: cycle.alerts[id]?.sentAt || dateIso(today()) };
-        app.save();
-        const body = `<h3 class="proto-section-title">${esc(alert.title)}</h3><dl class="proto-detail-list"><div class="proto-detail-pair"><dt>เหตุการณ์</dt><dd>${esc(alert.title)}</dd></div><div class="proto-detail-pair"><dt>ช่วงเวลา</dt><dd>${esc(alert.period)}</dd></div><div class="proto-detail-pair"><dt>เหตุผล</dt><dd>${esc(alert.reason)}</dd></div><div class="proto-detail-pair"><dt>แหล่งข้อมูล</dt><dd>${esc(alert.source)}</dd></div><div class="proto-detail-pair"><dt>ควรตรวจอะไร</dt><dd>${esc(alert.action)}</dd></div></dl><p class="proto-hint">เกณฑ์สาธิต v0.1 · ข้อมูลสาธิต</p><div class="proto-plan-alert-buttons"><button class="proto-button proto-button-neutral" data-plan-action="alert-snooze" data-alert-id="${esc(id)}">เตือนอีกครั้ง 3 วัน</button><button class="proto-button proto-button-primary" data-plan-action="alert-done" data-alert-id="${esc(id)}">ทำแล้ว</button></div>`;
+        const body = `<h3 class="proto-section-title">${esc(alert.title)}</h3><dl class="proto-detail-list"><div class="proto-detail-pair"><dt>เหตุการณ์</dt><dd>${esc(alert.title)}</dd></div><div class="proto-detail-pair"><dt>ช่วงเวลา</dt><dd>${esc(alert.period)}</dd></div><div class="proto-detail-pair"><dt>เหตุผล</dt><dd>${esc(alert.reason)}</dd></div><div class="proto-detail-pair"><dt>แหล่งข้อมูล</dt><dd>${esc(alert.source)}</dd></div><div class="proto-detail-pair"><dt>ควรตรวจอะไร</dt><dd>${esc(alert.action)}</dd></div></dl><p class="proto-hint">เกณฑ์สาธิต v0.1 — ยังไม่ผ่านผู้เชี่ยวชาญ</p><div class="proto-plan-alert-buttons"><button class="proto-button proto-button-neutral" data-plan-action="alert-snooze" data-alert-id="${esc(id)}">เตือนอีกครั้ง 3 วัน</button><button class="proto-button proto-button-primary" data-plan-action="alert-done" data-alert-id="${esc(id)}">ทำแล้ว</button></div>`;
         app.openOverlay("รายละเอียดคำเตือน", body, { footer: "" });
       }
 
-      function respondAlert(id, response) {
-        const parcel = parcelById(state().selectedParcelId);
-        const cycle = cycleFor(parcel);
-        const row = (state().alertDelivery[parcel.id] || []).find((item) => item.alertId === id);
-        if (row) {
-          row.status = "responded";
-          row.response = response;
-          row.respondedAt = dateIso(today());
-        }
-        cycle.alerts = cycle.alerts || {};
-        const current = cycle.alerts[id] || {};
-        cycle.alerts[id] = { ...current, sentAt: current.sentAt || dateIso(today()), respondedAt: dateIso(today()), response, ...(response === "ทำแล้ว" ? { doneAt: dateIso(today()) } : { snoozedUntil: dateIso(app.logic.addDays(today(), 3)) }) };
-        app.closeOverlay();
-        saving = false;
-        app.save();
-        app.render();
-        app.showToast(response === "ทำแล้ว" ? "บันทึกว่าทำแล้ว" : "เตือนอีกครั้งใน 3 วัน");
+      function respondAlert(id, response, button) {
+        const { source } = selectedView();
+        const day = dateIso(today());
+        const done = response === "ทำแล้ว";
+        return app.runSave(button, () => app.saveCycle(source, (cycle) => ({ ...cycle, alerts: { ...cycle.alerts, [id]: {
+          sentAt: day, ...cycle.alerts[id], respondedAt: day, response,
+          ...(done ? { doneAt: day } : { snoozedUntil: dateIso(app.logic.addDays(today(), 3)) }),
+        } } })), done ? "บันทึกว่าทำแล้ว" : "เตือนอีกครั้งใน 3 วัน");
       }
 
-      function openPlanting(parcel, cycle) {
-        const plan = cycle.plan;
-        const value = plan?.[plan.selected || "A"] || dateIso(today());
-        const body = `<label class="proto-field">วันที่ปลูกจริง<input type="date" name="actualPlantDate" value="${esc(value)}"></label><p class="proto-hint">วันที่นี้ใช้คำนวณระยะปลูกและคำเตือน</p>`;
+      function openPlanting({ cycle }) {
+        const body = `<label class="proto-field">วันที่ปลูกจริง<input type="date" name="actualPlantDate" value="${esc(plannedDate(cycle) || dateIso(today()))}"></label><p class="proto-hint">วันที่นี้ใช้คำนวณระยะปลูกและคำเตือน ไม่เปลี่ยนวันที่ในข้อมูลแปลง</p>`;
         app.openOverlay("ยืนยันวันปลูกจริง", body, { kind: "dialog", footer: `<button class="proto-button proto-button-primary" data-plan-action="confirm-planting-submit">ยืนยันวันปลูก</button>` });
       }
 
-      function savePlanting() {
-        const parcel = parcelById(state().selectedParcelId);
-        const cycle = cycleFor(parcel);
-        const value = document.querySelector('.proto-overlay input[name="actualPlantDate"]')?.value;
+      function savePlanting(button) {
+        const { source, varietyId } = selectedView();
+        const value = field("actualPlantDate");
         if (!value) return app.showToast("กรุณาเลือกวันที่ปลูกจริง");
-        const result = app.logic.transition(cycle, "confirmPlanting", { plantedDate: value }, today());
-        if (!result.changed) return app.showToast("สถานะรอบปลูกเปลี่ยนไปแล้ว");
-        const stages = app.logic.computeStages(cycle.plan?.variety || parcel.varietyId, value, app.data);
-        result.cycle.harvestDate = dateIso(stages.harvest);
-        parcelState(parcel).cycle = result.cycle;
-        app.closeOverlay();
-        saving = false;
-        app.save();
-        app.render();
-        app.showToast("บันทึกวันปลูกจริงแล้ว (ข้อมูลสาธิต)");
+        if (value > dateIso(today())) return app.showToast("วันปลูกจริงต้องไม่เกินวันนี้");
+        return app.runSave(button, () => app.saveCycle(source, (cycle) => ({
+          ...cycle, status: "planted", plantedDate: value, plantedDateSource: "plan", harvestDate: app.harvestDateFor(varietyId, value),
+        })), "บันทึกวันปลูกจริงแล้ว");
       }
 
       function openActivity() {
-        saving = false;
-        const todayValue = dateIso(today());
+        // Made once per form, so a second tap or a retry can never create a second job.
+        activityId = window.crypto.randomUUID();
         const types = app.data.activityTypes.map((item) => `<label class="proto-activity-choice"><input type="radio" name="activityType" value="${esc(item.id)}"><span class="proto-row-icon">${app.icon(item.icon === "water" ? "drop" : item.icon)}</span><strong>${esc(item.label)}</strong></label>`).join("");
-        const body = `<fieldset class="proto-fieldset"><legend>เลือกงานที่ทำ</legend><div class="proto-activity-choices">${types}</div></fieldset><label class="proto-field">วันที่ทำ<input type="date" name="activityDate" value="${esc(todayValue)}"></label><label class="proto-field">หมายเหตุ (ไม่บังคับ)<textarea name="activityNote" rows="2"></textarea></label><label class="proto-field">ค่าใช้จ่าย (บาท · ไม่บังคับ)<input type="number" min="0" step="1" name="activityCost"></label>`;
+        const body = `<fieldset class="proto-fieldset"><legend>เลือกงานที่ทำ</legend><div class="proto-activity-choices">${types}</div></fieldset><label class="proto-field">วันที่ทำ<input type="date" name="activityDate" value="${esc(dateIso(today()))}"></label><label class="proto-field">หมายเหตุ (ไม่บังคับ)<textarea name="activityNote" rows="2" maxlength="1000"></textarea></label><label class="proto-field">ค่าใช้จ่าย (บาท · ไม่บังคับ)<input type="number" min="0" step="1" name="activityCost"></label>`;
         app.openOverlay("บันทึกงานในแปลง", body, { footer: `<button class="proto-button proto-button-primary" data-plan-action="save-activity">บันทึกงาน</button>` });
       }
 
       function saveActivity(button) {
-        if (saving) return;
-        saving = true;
-        button.disabled = true;
-        const parcel = parcelById(state().selectedParcelId);
-        const cycle = cycleFor(parcel);
-        const sheet = document.querySelector(".proto-overlay");
-        const result = app.parcels.addActivity(cycle, {
-          type: sheet.querySelector('[name="activityType"]:checked')?.value,
-          date: sheet.querySelector('[name="activityDate"]')?.value,
-          note: sheet.querySelector('[name="activityNote"]')?.value || "",
-          costBaht: sheet.querySelector('[name="activityCost"]')?.value || undefined,
-        }, today(), app.data.activityTypes);
-        if (!result.changed) {
-          saving = false;
-          button.disabled = false;
-          if (result.error) app.showToast(result.error);
-          else app.showToast("งานนี้บันทึกแล้ว");
-          return;
-        }
-        parcelState(parcel).cycle = result.cycle;
+        const { source, saved } = selectedView();
+        const { activity, error } = app.parcels.readActivity({
+          type: document.querySelector('.proto-overlay [name="activityType"]:checked')?.value,
+          date: field("activityDate"), note: field("activityNote"), costBaht: field("activityCost"),
+        }, app.data.activityTypes);
+        if (error) return app.showToast(error);
+        const id = activityId;
         protectRapidSecondTap(button);
-        app.closeOverlay();
-        saving = false;
-        app.save();
-        app.render();
-        app.showToast("บันทึกงานในแปลงแล้ว (ข้อมูลสาธิต)");
+        return app.runSave(button, async () => {
+          if (!saved && !app.store.cycleFor(source.id)) await app.saveCycle(source, (cycle) => cycle);
+          await app.store.saveActivity(source.id, { ...activity, id });
+        }, "บันทึกงานในแปลงแล้ว");
       }
 
-      function openSale(parcel, cycle) {
-        const estimate = cycle.estimate || app.logic.estimateDefaults(parcel, app.data);
-        const unit = "kg";
-        const price = Number(estimate.priceBahtPerTon || 0) / 1000;
+      function openSale(view) {
+        const estimate = app.estimateFor(view);
         const costs = Object.values(estimate.costs || {}).reduce((sum, value) => sum + Number(value || 0), 0);
-        const body = `<div class="proto-form-grid"><label class="proto-field">ผลผลิตที่เก็บได้ (กก.)<input type="number" min="0" step="1" name="yieldKg" value="${Math.round(Number(estimate.areaRai || 0) * Number(estimate.yieldKgPerRai || 0))}"></label><label class="proto-field">ขายแล้ว (กก.)<input type="number" min="0" step="1" name="soldKg" value="${Math.round(Number(estimate.areaRai || 0) * Number(estimate.yieldKgPerRai || 0))}"></label><label class="proto-field">หน่วยราคา<select name="priceUnit"><option value="kg">บาท/กก.</option><option value="ton">บาท/ตัน</option></select></label><label class="proto-field">ราคาขาย <span data-plan-price-unit>บาท/กก.</span><input type="number" min="0" step="0.01" name="salePrice" value="${esc(price.toFixed(2))}"></label><label class="proto-field">ผู้ซื้อ (ไม่บังคับ)<input type="text" name="buyer"></label><label class="proto-field">ต้นทุนจริงรวม (บาท)<input type="number" min="0" step="1" name="actualCost" value="${Math.round(costs)}"></label></div><p class="proto-hint">บันทึกในเครื่องนี้เท่านั้น · ข้อมูลสาธิต</p>`;
+        const yieldKg = Math.round(Number(estimate.areaRai || 0) * Number(estimate.yieldKgPerRai || 0));
+        const price = Number(estimate.priceBahtPerTon || 0) / 1000;
+        const body = `<div class="proto-form-grid"><label class="proto-field">ผลผลิตที่เก็บได้ (กก.)<input type="number" min="0" step="1" name="yieldKg" value="${yieldKg}"></label><label class="proto-field">ขายแล้ว (กก.)<input type="number" min="0" step="1" name="soldKg" value="${yieldKg}"></label><label class="proto-field">หน่วยราคา<select name="priceUnit"><option value="kg">บาท/กก.</option><option value="ton">บาท/ตัน</option></select></label><label class="proto-field">ราคาขาย <span data-plan-price-unit>บาท/กก.</span><input type="number" min="0" step="0.01" name="salePrice" value="${esc(price.toFixed(2))}"></label><label class="proto-field">ผู้ซื้อ (ไม่บังคับ)<input type="text" name="buyer" maxlength="200"></label><label class="proto-field">ต้นทุนจริงรวม (บาท)<input type="number" min="0" step="1" name="actualCost" value="${Math.round(costs)}"></label></div><p class="proto-hint">ตัวเลขที่ใส่ไว้ให้เป็นค่าประมาณ แก้ให้ตรงกับของจริงก่อนบันทึก</p>`;
         app.openOverlay("บันทึกผลผลิตและการขาย", body, { kind: "dialog", footer: `<button class="proto-button proto-button-primary" data-plan-action="record-harvest-submit">บันทึกผลผลิตและการขาย</button>` });
       }
 
       function recordSale(button) {
-        if (saving) return;
-        saving = true;
-        button.disabled = true;
-        const parcel = parcelById(state().selectedParcelId);
-        const cycle = cycleFor(parcel);
-        const sheet = document.querySelector(".proto-overlay");
-        const value = (name) => sheet.querySelector(`[name="${name}"]`)?.value || "";
-        const result = app.logic.transition(cycle, "recordHarvest", { yieldKg: value("yieldKg"), soldKg: value("soldKg"), priceUnit: value("priceUnit"), price: value("salePrice"), buyer: value("buyer"), actualCostBaht: value("actualCost") }, today());
-        if (!result.changed) {
-          saving = false;
-          button.disabled = false;
-          return app.showToast("ผลผลิตของรอบนี้บันทึกแล้ว");
-        }
-        parcelState(parcel).cycle = result.cycle;
+        const { source } = selectedView();
+        const values = { yieldKg: field("yieldKg"), soldKg: field("soldKg"), priceUnit: field("priceUnit"), price: field("salePrice"), buyer: field("buyer").trim(), actualCostBaht: field("actualCost") };
+        if (["yieldKg", "soldKg", "price", "actualCostBaht"].some((key) => values[key] === "" || Number(values[key]) < 0)) return app.showToast("กรอกตัวเลขให้ครบ และต้องไม่ติดลบ");
         protectRapidSecondTap(button);
-        app.closeOverlay();
-        saving = false;
-        app.save();
-        app.render();
-        app.showToast("บันทึกผลผลิตและการขายแล้ว (ข้อมูลสาธิต)");
+        return app.runSave(button, () => app.saveCycle(source, (cycle) => {
+          const result = app.logic.transition(cycle, "recordHarvest", values, today());
+          // Already recorded from another phone: show that record instead of claiming this one was saved.
+          if (!result.changed) throw Object.assign(new Error("already recorded"), { conflict: true });
+          return result.cycle;
+        }), "บันทึกผลผลิตและการขายแล้ว");
       }
 
-      function openRotation(parcel, cycle) {
-        const plan = cycle.plan || draftFor(parcel, cycle);
-        const choice = app.logic.comparePlan(plan.variety || parcel.varietyId, plan[plan.selected || "A"], waterFor(parcel), app.data.riskWindows, app.data, historyMap(parcel));
+      function openRotation(view) {
+        const { parcel, cycle, varietyId } = view;
+        if (!varietyId || !currentStage(view)) return;
+        const start = plannedDate(cycle) || draftFor(view)[draftFor(view).selected];
+        const choice = app.logic.comparePlan(varietyId, start, parcel.water, app.data.riskWindows, app.data, historyMap(parcel));
         const nextDate = app.logic.defaultPlanStarts(app.logic.addDays(choice.stages.harvest, 30)).A;
         const body = app.data.rotationOptions.map((option) => {
-          const result = app.logic.rotationFits(choice.stages.harvest, nextDate, option, waterFor(parcel));
+          const result = app.logic.rotationFits(choice.stages.harvest, nextDate, option, parcel.water);
           return `<div class="proto-rotation-option"><div class="proto-rotation-head"><strong>${esc(option.name)} · ${option.days} วัน</strong><span class="proto-status-pill ${result.fits ? "proto-tag-ok" : "proto-tag-pending"}">${result.fits ? "มีช่วงเวลาพอ" : "ช่วงเวลาไม่พอ"}</span></div><span class="proto-rotation-summary">ว่าง ${number(result.gapDays)} วันหลังหักเตรียมแปลง · น้ำ: ${result.waterOk ? "พอ" : "ต้องยืนยัน"}</span><span class="proto-small">ต้องยืนยันก่อน: ผู้รับซื้อ, น้ำปลายฤดู</span></div>`;
         }).join("");
-        app.openOverlay("พืชหมุนเวียนหลังรอบหลัก", `${body}<p class="proto-hint">เกณฑ์สาธิต v0.1 · ข้อมูลสาธิต</p>`);
+        app.openOverlay("พืชหมุนเวียนหลังรอบหลัก", `${body}<p class="proto-hint">เกณฑ์สาธิต v0.1 — ยังไม่ผ่านผู้เชี่ยวชาญ</p>`);
       }
 
-      function savePlan(parcel) {
-        const cycle = cycleFor(parcel);
-        const plan = clone(draftFor(parcel, cycle));
-        if (!plan.crop || !plan.variety || !plan.method || !plan.A || !plan.B) return app.showToast("เลือกพืช พันธุ์ วิธีปลูก และช่วงปลูกให้ครบ");
-        const result = app.logic.transition(cycle, "savePlan", { plan }, today());
-        if (!result.changed) return app.showToast("รอบปลูกนี้ยังบันทึกแผนไม่ได้");
-        if (!cycle.plan || cycle.plan.crop !== plan.crop) {
-          const commodityId = plan.crop === "maize" ? "maize_feed" : parcel.commodityId || "rice_jasmine";
-          result.cycle.estimate = app.logic.estimateDefaults({ ...parcel, crop: plan.crop, commodityId }, app.data);
-        }
-        parcelState(parcel).cycle = result.cycle;
-        drafts.delete(parcel.id);
+      async function savePlan(view, button) {
+        const { source } = view;
+        const { basis, ...plan } = clone(draftFor(view));
+        if (!plan.variety) return app.showToast("เลือกพันธุ์ก่อน");
+        if (!plan.method || !plan.A || !plan.B) return app.showToast("เลือกวิธีปลูกและช่วงปลูกให้ครบ");
+        const saved = await app.runSave(button, () => app.saveCycle(source, (cycle) => ({
+          ...cycle, status: "planned", crop: plan.crop, calcVariety: plan.variety, plan,
+          varietyName: plan.crop === source.crop && source.varietyName ? source.varietyName : app.data.varieties[plan.variety].name,
+          // Profit numbers of another crop no longer apply.
+          estimate: cycle.crop === plan.crop ? cycle.estimate : null,
+        })), "บันทึกแผนปลูกแล้ว");
+        if (!saved) return;
+        drafts.delete(source.id);
+        editing.delete(source.id);
         showAlternatives = false;
-        app.save();
         app.render();
-        app.showToast("บันทึกแผนปลูกแล้ว (ข้อมูลสาธิต)");
       }
 
       function onChange(event) {
         const target = event.target;
         if (!host || !target.matches("[data-plan-input]")) return;
         const input = target.dataset.planInput;
-        const parcel = parcelById(state().selectedParcelId);
-        if (!parcel) return;
-        const plan = draftFor(parcel);
+        const view = selectedView();
+        if (!view) return;
+        const plan = draftFor(view);
         if (input === "crop") {
           plan.crop = target.value;
-          const next = Object.entries(app.data.varieties).find(([, variety]) => variety.crop === plan.crop && (plan.crop === "rice" || variety.type !== "photoperiod"));
-          plan.variety = next?.[0] || parcel.varietyId;
+          plan.variety = plan.crop === view.source.crop ? view.source.varietyId : null;
           plan.method = plan.crop === "maize" ? "หยอดเมล็ด" : "นาดำ";
-          plan.maizeType = plan.crop === "maize" ? "feed" : undefined;
         } else if (input === "variety") plan.variety = target.value;
         else if (input === "method") plan.method = target.value;
-        else if (input === "maize-type") plan.maizeType = target.value;
-        else if (input === "plan-date") plan[target.dataset.planKey] = target.value;
+        else if (input === "plan-date") { if (!target.value) return app.showToast("เลือกวันที่"); plan[target.dataset.planKey] = target.value; }
         else if (input === "selected-plan") plan.selected = target.value;
         app.render();
       }
@@ -517,44 +534,37 @@
         if (!action) return;
         if (host && !host.contains(action) && !action.closest(".proto-overlay")) return;
         const name = action.dataset.planAction;
-        const parcel = parcelById(state().selectedParcelId);
-        const cycle = parcel ? cycleFor(parcel) : null;
+        const view = selectedView();
         event.preventDefault();
-        if (name === "toggle-alternatives") { showAlternatives = !showAlternatives; return; }
         if (name === "show-alternatives") { showAlternatives = !showAlternatives; app.render(); if (showAlternatives) host?.querySelector(".proto-plan-alternatives")?.scrollIntoView({ block: "nearest" }); return; }
-        if (name === "back-list") { drafts.delete(parcel?.id); app.go("#plan"); return; }
-        if (name === "draw-parcel") { app.go("#map/draw"); return; }
-        if (!parcel || !cycle) return;
+        if (name === "back-list") { app.go("#plan"); return; }
+        if (!view) return;
         if (name === "next-action") {
-          const current = currentStage(parcel, cycle);
-          const next = actionFor(parcel, cycle, current);
+          const next = actionFor(view, currentStage(view));
           if (next.id === "confirmWater") return app.openWaterSheet();
           if (next.id === "choosePlan") { host.querySelector('[data-plan-section="plan"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
-          if (next.id === "confirmPlanting") return openPlanting(parcel, cycle);
+          if (next.id === "confirmPlanting") return openPlanting(view);
           if (next.id === "logActivity") return openActivity();
-          if (next.id === "recordSale") return openSale(parcel, cycle);
-          if (next.id === "newCycle") {
-            const result = app.logic.transition(cycle, "startNewCycle", {}, today());
-            if (!result.changed) return app.showToast("เริ่มรอบใหม่ได้หลังบันทึกผลผลิต");
-            parcelState(parcel).cycle = result.cycle;
-            drafts.delete(parcel.id);
-            app.save(); app.render(); app.showToast("เริ่มรอบใหม่แล้ว (ข้อมูลสาธิต)");
-          }
+          if (next.id === "recordSale") return openSale(view);
+          if (next.id === "newCycle") return void startNewCycle(view, action);
           return;
         }
+        if (name === "answer-planted" || name === "answer-not-planted") return void saveAnswer(view, name === "answer-planted", action);
+        if (name === "change-answer") return app.openOverlay("แปลงนี้ปลูกแล้วหรือยัง", answerButtons(view.source));
+        if (name === "save-variety") return void saveVariety(view, action);
         if (name === "confirm-water") return app.openWaterSheet();
-        if (name === "use-window") return savePlan(parcel);
-        if (name === "edit-plan") { showAlternatives = true; return app.render(); }
+        if (name === "use-window") return void savePlan(view, action);
+        if (name === "edit-plan") { editing.add(view.source.id); showAlternatives = true; return app.render(); }
         if (name === "alert-detail") return openAlert(action.dataset.alertId);
-        if (name === "alert-done") return respondAlert(action.dataset.alertId, "ทำแล้ว");
-        if (name === "alert-snooze") return respondAlert(action.dataset.alertId, "เตือนอีกครั้ง");
+        if (name === "alert-done") return void respondAlert(action.dataset.alertId, "ทำแล้ว", action);
+        if (name === "alert-snooze") return void respondAlert(action.dataset.alertId, "เตือนอีกครั้ง", action);
         if (name === "toggle-alert-history") { historyOpen = !historyOpen; app.render(); return; }
         if (name === "add-activity") return openActivity();
-        if (name === "save-activity") return saveActivity(action);
-        if (name === "open-sale") return openSale(parcel, cycle);
-        if (name === "record-harvest-submit") return recordSale(action);
-        if (name === "confirm-planting-submit") return savePlanting();
-        if (name === "rotation") return openRotation(parcel, cycle);
+        if (name === "save-activity") return void saveActivity(action);
+        if (name === "open-sale") return openSale(view);
+        if (name === "record-harvest-submit") return void recordSale(action);
+        if (name === "confirm-planting-submit") return void savePlanting(action);
+        if (name === "rotation") return openRotation(view);
       }
 
       function onUnitChange(event) {
@@ -606,6 +616,7 @@
       return {
         renderList,
         renderParcel,
+        forget() { drafts.clear(); editing.clear(); showAlternatives = false; historyOpen = false; },
         destroy() {
           if (!bound) return;
           document.removeEventListener("click", onClickCapture, true);

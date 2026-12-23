@@ -1,28 +1,85 @@
 <!doctype html>
-<html lang="th" class="proto-locked">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff">
-  <title>FarmTech · ต้นแบบวางแผนปลูก</title>
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=20261221-cards1">
-  <link rel="stylesheet" href="vendor/sarabun/sarabun.css?v=20261221-cards1">
-  <link rel="stylesheet" href="css/prototype.css?v=20261221-cards1">
-  <link rel="stylesheet" href="css/prototype-map.css?v=20261221-cards1">
-  <link rel="stylesheet" href="css/prototype-plan.css?v=20261221-cards1">
-  <script src="vendor/leaflet/leaflet.js?v=20261221-cards1" defer></script>
-  <script src="js/ui-icons.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype-data.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype-logic.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype-parcels.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype-live.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype-map.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype-plan.js?v=20261221-cards1" defer></script>
-  <script src="js/prototype.js?v=20261221-cards1" defer></script>
-</head>
-<body>
-  <div id="proto-app" class="proto-app"></div>
-  <div id="proto-overlay" class="proto-overlay" hidden></div>
-  <div id="proto-toast" class="proto-toast" role="status" aria-live="polite" hidden></div>
-</body>
+<!-- หน้าแรกของแอป: แผนที่หลัก, layer control, และ panel แสดงผล -->
+<html class="proto-page" lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FarmTech · ต้นแบบวางแผนปลูก</title>
+    <script src="js/prototype-boot.js?v=20261223-real2"></script>
+
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap" />
+
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css"
+    />
+    <link rel="stylesheet" href="vendor/sweetalert2/sweetalert2.min.css?v=11.26.25" />
+    <link rel="stylesheet" href="css/map.css?v=20261218-my-parcels-offline" />
+    <link rel="stylesheet" href="css/ui.generated.css?v=20261217-icon-set-f" />
+    <link rel="stylesheet" href="css/point-summary.css?v=20261223-result-cards4" />
+    <link rel="stylesheet" href="css/prototype.css?v=20261223-real2" />
+    <link rel="stylesheet" href="css/prototype-plan.css?v=20261223-real2" />
+    <link rel="stylesheet" href="css/prototype-map.css?v=20261223-real2" />
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+      defer
+    ></script>
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"
+      defer
+    ></script>
+    <script src="js/dev-network-toggle.js?v=20261218-kb-cleanup" defer></script>
+    <script src="js/config.js?v=20261014-flood-raster-popup-flag" defer></script>
+    <script src="liff/liff-config.js?v=20261214-dev-liff" defer></script>
+    <script src="js/server-wake.js?v=20261218-startup-connect" defer></script>
+    <script src="js/point-state.js?v=20260716-line-summary-cleanup" defer></script>
+    <script src="js/api.js?v=20261223-explore" defer></script>
+    <script src="js/formatters.js?v=20260716-my-parcels-display-fix" defer></script>
+    <script src="js/ui-icons.js?v=20261217-icon-set-f" defer></script>
+    <script src="js/layers.js?v=20261014-flood-raster-popup-flag" defer></script>
+    <script src="js/drawing-tools.js?v=20261113-drawing-tools" defer></script>
+    <script src="js/crop-varieties.js?v=20261219-startup-retry" defer></script>
+    <script src="js/parcel-water.js?v=20261114-form-close" defer></script>
+    <script src="vendor/sweetalert2/sweetalert2.min.js?v=11.26.25" defer></script>
+    <script src="js/user-profile.js?v=20261219-startup-retry" defer></script>
+    <script src="js/shared-outlines.js?v=20261114-form-close" defer></script>
+    <script src="js/point-summary.js?v=20261223-result-cards4" defer></script>
+    <script src="js/result-map-view.js?v=20261223-result-cards4" defer></script>
+    <script src="js/ui.js?v=20261223-result-cards4" defer></script>
+    <script src="js/liff-mode.js?v=20261223-real2" defer></script>
+    <script src="js/parcel-state.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-store.js?v=20261219-photo-bytes" defer></script>
+    <script src="js/parcel-outbox-sync.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/saved-photo-edit.js?v=20261114-form-close" defer></script>
+    <script src="js/parcel-management.js?v=20261223-real2" defer></script>
+    <script src="js/parcel-photo-processing.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-worker.js?v=20261219-photo-bytes" defer></script>
+    <script src="js/parcel-outbox-actions.js?v=20261115-outbox-ui" defer></script>
+    <script src="js/parcel-outbox-ui.js?v=20261219-photo-bytes" defer></script>
+    <script src="js/map-resize.js?v=20261214-keyboard-pad" defer></script>
+    <script src="js/map.js?v=20261223-result-cards4" defer></script>
+    <script src="js/prototype-data.js?v=20261223-real2" defer></script>
+    <script src="js/prototype-logic.js?v=20261223-real2" defer></script>
+    <script src="js/prototype-parcels.js?v=20261223-real2" defer></script>
+    <script src="js/prototype-live.js?v=20261223-real2" defer></script>
+    <script src="js/prototype-bridge.js?v=20261223-real2" defer></script>
+    <script src="js/prototype-store.js?v=20261223-real2" defer></script>
+    <script src="js/prototype-plan.js?v=20261223-real2" defer></script>
+    <script src="js/prototype.js?v=20261223-real2" defer></script>
+  </head>
+  <body class="proto-page">
+    <div id="map"></div>
+    <div id="proto-app" class="proto-app"></div>
+    <div id="proto-overlay" class="proto-overlay" hidden></div>
+    <div id="proto-toast" class="proto-toast" role="status" aria-live="polite" hidden></div>
+  </body>
 </html>

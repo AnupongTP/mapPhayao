@@ -1,179 +1,27 @@
-.proto-main-map { position: relative; overflow: hidden; padding: 0; }
-.proto-map-host { position: absolute; inset: 0; overflow: hidden; }
-.proto-map-canvas { position: absolute; inset: 0; overflow: hidden; background: #f8fafc; }
-.proto-map-canvas .leaflet-container { width: 100%; height: 100%; font: inherit; }
-.proto-map-top-actions { position: absolute; z-index: 720; top: calc(8px + env(safe-area-inset-top)); right: 8px; display: flex; align-items: center; gap: 6px; }
-.proto-draw-active .proto-map-top-actions { display: none; }
-.proto-map-controls { position: absolute; z-index: 730; top: calc(8px + env(safe-area-inset-top)); left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.proto-map-zoom { width: 44px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
-.proto-map-zoom button { width: 44px; min-height: 44px; border: 0; background: #ffffff; color: #234335; font-size: 22px; line-height: 1.2; font-weight: 700; cursor: pointer; }
-.proto-map-zoom button + button { border-top: 1px solid #e5e7eb; }
-.proto-map-control, .proto-map-locate { width: 48px; min-width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; box-shadow: 0 3px 12px rgba(15,40,31,.18); cursor: pointer; }
-.proto-map-control .ui-icon, .proto-map-locate .ui-icon { width: 24px; height: 24px; }
-.proto-map-parcel-toggle { min-height: 48px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; box-shadow: 0 3px 12px rgba(15,40,31,.18); font-size: 15px; line-height: 1.5; font-weight: 700; cursor: pointer; }
-.proto-map-parcel-toggle .ui-icon:first-child { width: 20px; height: 20px; }
-.proto-map-parcel-toggle .ui-icon:last-child { width: 16px; height: 16px; }
-.proto-map-parcel-menu { width: max-content; min-width: 190px; display: grid; gap: 2px; padding: 6px; border: 1px solid #e5e7eb; border-radius: 14px; background: #ffffff; box-shadow: 0 8px 24px rgba(15,23,42,.18); }
-.proto-map-parcel-menu button { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; font-size: 15px; line-height: 1.5; font-weight: 700; text-align: left; cursor: pointer; }
-.proto-map-parcel-menu .ui-icon { width: 20px; height: 20px; }
-.proto-map-layers-drawer { position: absolute; top: 166px; left: 0; z-index: 740; width: min(312px, calc(100vw - 56px)); max-height: calc(100% - 182px); overflow-y: auto; padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 0 14px 14px 14px; background: #ffffff; box-shadow: 0 8px 24px rgba(15,23,42,.18); }
-.proto-map-layers-drawer h2 { margin: 0; padding: 4px 2px 8px; color: #183b32; font-size: 16px; line-height: 1.5; font-weight: 700; }
-.proto-map-layer-row { min-height: 66px; display: grid; grid-template-columns: 14px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 7px 2px; border-top: 1px solid #f1f5f9; }
-.proto-map-layer-key { width: 12px; height: 34px; border-radius: 10px; background: var(--proto-layer-color); }
-.proto-map-layer-copy { min-width: 0; display: grid; gap: 1px; color: #475569; font-size: 14px; line-height: 1.4; }
-.proto-map-layer-copy strong { color: #0f172a; font-size: 14px; line-height: 1.4; font-weight: 700; }
-.proto-map-layer-row > button { min-width: 48px; min-height: 44px; padding: 4px 8px; border: 1px solid #0f766e; border-radius: 12px; background: #ffffff; color: #0f766e; font-size: 14px; line-height: 1.4; font-weight: 700; cursor: pointer; }
-.proto-map-locate { position: absolute; z-index: 730; right: 10px; bottom: 12px; border-radius: 999px; }
-.proto-detected-flood-label { position: absolute; z-index: 710; right: 10px; top: calc(58px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 6px 10px; border-radius: 12px; background: #ffffff; color: #475569; box-shadow: 0 3px 12px rgba(15,40,31,.18); font-size: 14px; line-height: 1.4; }
-.proto-detected-flood-label .ui-icon { width: 18px; height: 18px; color: #0f766e; }
+/* The real map page under the tab bar. --proto-tabbar-h is the bar's measured height (0 while hidden);
+   each rule repeats the map page's own offset and adds that height. */
+.proto-on-map > .proto-menu-button { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); width: 44px; border: 1px solid #e5e7eb; border-radius: 10px; background: #ffffff; color: #234335; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
+.proto-app.proto-map-busy > .proto-menu-button { display: none; }
 
-.proto-map-parcel-sheet { display: grid; gap: 0; }
-.proto-map-parcel-summary { display: grid; gap: 4px; padding: 4px 0 12px; border-bottom: 1px solid #e5e7eb; color: #475569; font-size: 15px; line-height: 1.5; }
-.proto-map-parcel-summary strong { color: #0f172a; font-size: 18px; line-height: 1.5; }
-.proto-map-parcel-section { display: grid; gap: 9px; padding: 12px 0; border-bottom: 1px solid #e5e7eb; }
-.proto-map-parcel-section h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; color: #183b32; font-size: 16px; line-height: 1.5; }
-.proto-map-parcel-section p { margin: 0; color: #475569; font-size: 15px; line-height: 1.5; }
-.proto-map-soil { color: #0f766e !important; font-weight: 700; }
-.proto-map-water-status { display: inline-flex; align-items: center; gap: 5px; color: #475569; font-size: 14px; font-weight: 700; }
-.proto-map-water-status .ui-icon { width: 18px; height: 18px; color: #0f766e; }
-.proto-map-fact-field { min-width: 0; display: grid; gap: 5px; color: #475569; font-size: 14px; line-height: 1.5; font-weight: 700; }
-.proto-map-fact-field select, .proto-map-draw-form input:not([type="checkbox"]):not([type="radio"]), .proto-map-draw-form select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 12px; background: #ffffff; color: #0f172a; font-size: 15px; line-height: 1.5; }
-.proto-map-fact-choices { display: grid; gap: 4px; }
-.proto-map-fact-choices label { min-height: 40px; display: flex; align-items: center; gap: 8px; color: #475569; font-size: 14px; line-height: 1.5; font-weight: 400; }
-.proto-map-fact-choices input, .proto-map-draw-form input[type="checkbox"], .proto-map-draw-form input[type="radio"] { width: 20px; height: 20px; accent-color: #0f766e; }
-.proto-map-parcel-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
-.proto-map-parcel-actions .proto-button { flex: 1 1 130px; min-height: 48px; }
-.proto-map-parcel-section .proto-button { width: 100%; min-height: 48px; }
-.proto-boundary-history { display: grid; gap: 7px; margin: 0; padding: 0 0 0 18px; color: #475569; font-size: 14px; line-height: 1.5; }
-.proto-map-detail-demo { margin: 8px 0 0; color: #64748b; font-size: 14px; line-height: 1.5; }
-.proto-map-my-parcel-list { display: grid; }
-.proto-map-my-parcel { min-height: 64px; display: flex; align-items: center; gap: 10px; padding: 9px 2px; border: 0; border-bottom: 1px solid #e5e7eb; background: #ffffff; color: #0f766e; text-align: left; cursor: pointer; }
-.proto-map-my-parcel > span:first-child { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 10px; background: #edf7f2; }
-.proto-map-my-parcel > span:last-child { min-width: 0; display: grid; gap: 2px; }
-.proto-map-my-parcel strong { color: #0f172a; font-size: 15px; line-height: 1.5; }
-.proto-map-my-parcel small { color: #64748b; font-size: 14px; line-height: 1.4; }
+body.proto-page .leaflet-bottom { bottom: var(--proto-tabbar-h, 0px); }
+body.proto-page .leaflet-top.leaflet-right { right: calc(56px + env(safe-area-inset-right)); }
+body.proto-page > .mobile-location-launcher:not([hidden]) { bottom: calc(42px + var(--proto-tabbar-h, 0px)); }
+/* Beside the ⋮ button, and scrolling instead of running under the bar. */
+body.proto-page .app-sidebar { right: 68px; bottom: calc(16px + var(--proto-tabbar-h, 0px)); }
 
-.proto-map-draw-hud { position: absolute; z-index: 760; inset: 0; pointer-events: none; }
-.proto-draw-top { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 68px; right: 8px; display: flex; align-items: flex-start; gap: 6px; pointer-events: none; }
-.proto-draw-top > div { min-width: 0; flex: 1; display: grid; justify-items: center; gap: 3px; }
-.proto-draw-area { max-width: 100%; padding: 7px 12px; border-radius: 999px; background: #0f172a; color: #ffffff; font-size: 15px; line-height: 1.5; text-align: center; }
-.proto-draw-reason { max-width: 100%; padding: 4px 8px; border-radius: 12px; background: #ffffff; color: #475569; font-size: 14px; line-height: 1.4; text-align: center; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
-.proto-draw-help, .proto-draw-cancel { width: 44px; min-width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px; background: #ffffff; color: #0f766e; box-shadow: 0 3px 12px rgba(15,40,31,.18); font-size: 19px; line-height: 1.4; font-weight: 700; pointer-events: auto; cursor: pointer; }
-.proto-draw-cancel { color: #b91c1c; font-size: 26px; }
-.proto-draw-point-count { position: absolute; top: calc(68px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); padding: 4px 9px; border-radius: 999px; background: #ffffff; color: #475569; font-size: 14px; line-height: 1.4; box-shadow: 0 3px 12px rgba(15,40,31,.18); }
-.proto-map-crosshair { position: absolute; top: 50%; left: 50%; width: 36px; height: 36px; border: 3px solid #0f766e; border-radius: 999px; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px #ffffff; }
-.proto-map-crosshair::before, .proto-map-crosshair::after { position: absolute; top: 50%; left: 50%; background: #0f766e; content: ""; transform: translate(-50%, -50%); }
-.proto-map-crosshair::before { width: 50px; height: 2px; }
-.proto-map-crosshair::after { width: 2px; height: 50px; }
-.proto-draw-actions { position: absolute; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); left: 12px; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.55fr) minmax(0,1fr); align-items: end; gap: 8px; pointer-events: auto; }
-.proto-draw-actions .proto-button { width: 100%; min-height: 52px; padding: 7px 6px; font-size: 14px; }
-.proto-draw-actions .proto-draw-add { min-height: 64px; font-size: 16px; }
-.proto-draw-actions .proto-button:disabled { opacity: 1; }
-.proto-map-draw-form { display: grid; gap: 14px; }
-.proto-map-draw-crops { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
-.proto-map-draw-crops legend { margin-bottom: 6px; color: #475569; font-size: 14px; line-height: 1.5; font-weight: 700; }
-.proto-map-crop-choice { min-height: 50px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 12px; color: #475569; font-size: 15px; line-height: 1.5; }
-.proto-map-optional-facts { padding-top: 8px; border-top: 1px solid #e5e7eb; }
-.proto-map-optional-facts summary { min-height: 44px; display: flex; align-items: center; gap: 6px; color: #0f766e; font-size: 15px; line-height: 1.5; font-weight: 700; cursor: pointer; }
-.proto-map-optional-facts summary span { color: #64748b; font-size: 14px; font-weight: 400; }
-.proto-map-optional-facts .proto-map-fact-choices { gap: 8px; padding-top: 8px; }
-.proto-map-help-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.proto-map-help-list li { display: grid; grid-template-columns: 34px minmax(0,1fr); align-items: start; gap: 10px; }
-.proto-map-help-list li > span { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: #edf7f2; color: #0f766e; font-size: 16px; font-weight: 700; }
-.proto-map-help-list p { margin: 0; color: #475569; font-size: 15px; line-height: 1.5; }
-.leaflet-tooltip.proto-map-tooltip { border: 0; border-radius: 12px; background: #0f172a; color: #ffffff; font-family: inherit; font-size: 14px; line-height: 1.5; }
-
-@media (max-width: 380px) {
-  .proto-map-layers-drawer { top: 158px; width: min(296px, calc(100vw - 56px)); }
-  .proto-map-layer-row { grid-template-columns: 12px minmax(0,1fr) auto; gap: 6px; }
-  .proto-map-layer-copy, .proto-map-layer-copy strong { font-size: 13px; }
-  .proto-draw-actions { right: 8px; left: 8px; gap: 5px; }
-  .proto-draw-actions .proto-button { font-size: 13px; }
+@media (min-width: 701px) {
+  body.proto-page .app-sidebar > * { min-height: 0; max-height: 100%; box-sizing: border-box; overflow-y: auto; }
 }
-.proto-map-layer-row > button { display: inline-flex; align-items: center; gap: 4px; min-width: 64px; justify-content: center; }
-.proto-map-layer-row > button[aria-pressed="true"] { background: #0f766e; color: #ffffff; }
-.proto-map-layer-row > button .ui-icon { width: 16px; height: 16px; }
-.proto-map-soil-correct { display: grid; gap: 8px; }
-.proto-map-soil-correct > summary { display: flex; align-items: center; min-height: 44px; color: #0f766e; font-size: 15px; font-weight: 700; cursor: pointer; list-style: none; }
-.proto-map-soil-correct > summary::-webkit-details-marker { display: none; }
-.proto-map-soil-correct[open] > summary { color: #64748b; }
-.proto-saved-list { display: grid; gap: 10px; }
-.proto-saved-search { width: 100%; box-sizing: border-box; min-height: 48px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; font-size: 16px; }
-.proto-saved-empty { margin: 8px 0; color: #475569; }
-.proto-saved-card { overflow: hidden; border: 1px solid #d6d9de; border-radius: 12px; background: #f8fafc; line-height: 1.5; }
-.proto-saved-card + .proto-saved-card { margin-top: 10px; }
-.proto-saved-card.is-expanded { border-color: #0f766e; box-shadow: inset 0 0 0 1px #0f766e; background: #f0fdfa; }
-.proto-saved-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; width: 100%; min-height: 64px; box-sizing: border-box; padding: 10px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.proto-saved-title { display: grid; gap: 2px; min-width: 0; }
-.proto-saved-name { overflow: hidden; color: #111827; font-size: 16px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.proto-saved-summary, .proto-saved-date { color: #475569; font-size: 14px; }
-.proto-saved-chevron { flex: 0 0 auto; color: #0f766e; }
-.proto-saved-chevron .ui-icon { width: 22px; height: 22px; }
-.proto-saved-actions { display: grid; gap: 8px; padding: 0 12px 12px; }
-.proto-saved-actions[hidden] { display: none; }
-.proto-saved-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.proto-saved-secondary { padding-top: 8px; border-top: 1px solid #dbe6e1; }
-.proto-parcel-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff; color: #0f172a; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
-.proto-parcel-action .ui-icon { width: 18px; height: 18px; }
-.proto-parcel-action.primary { border-color: #0f766e; background: #0f766e; color: #ffffff; }
-.proto-parcel-action.danger-quiet { border-color: #e4b8b8; color: #b91c1c; }
-.proto-analysis { display: grid; gap: 12px; }
-.proto-analysis-loading { margin: 12px 0; color: #0f766e; font-size: 16px; }
-.proto-new-parcel-form { display: grid; gap: 12px; }
-.proto-form-section { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; }
-.proto-form-section > legend { padding: 0 4px; color: #183b32; font-size: 16px; font-weight: 700; }
-.proto-form-section-title { margin: 0; color: #183b32; font-size: 16px; }
-.proto-owner-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.proto-owner-row[hidden], .proto-owner-hint[hidden], .proto-water-other[hidden] { display: none; }
-.proto-field input[readonly] { background: #f1f5f9; color: #475569; }
-.proto-field input:disabled { background: #f1f5f9; color: #94a3b8; }
-.proto-not-planted { font-weight: 700; }
-.proto-photo-picker { display: grid; gap: 8px; }
-.proto-photo-picker h4 { margin: 0; color: #374151; font-size: 14px; }
-.proto-photo-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.proto-photo-actions .proto-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; cursor: pointer; }
-.proto-photo-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.proto-photo-strip { display: flex; flex-wrap: wrap; gap: 8px; }
-.proto-photo-strip:empty { display: none; }
-.proto-photo-item { position: relative; width: 72px; height: 72px; }
-.proto-photo-item img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
-.proto-photo-remove { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: #0f172a; color: #ffffff; cursor: pointer; }
-.proto-photo-remove .ui-icon { width: 14px; height: 14px; }
-.proto-photo-count { margin: 0; color: #475569; font-size: 14px; }
-.proto-form-error { margin: 0; color: #b91c1c; font-size: 15px; font-weight: 700; }
-.proto-form-error:empty { display: none; }
-.proto-save-summary { display: grid; gap: 10px; }
-.proto-save-summary dl { display: grid; gap: 2px; margin: 0; }
-.proto-save-summary dt { color: #64748b; font-size: 14px; }
-.proto-save-summary dd { margin: 0; font-size: 16px; font-weight: 700; }
-.proto-save-item { padding: 10px 12px; border-radius: 10px; background: #f8fafc; }
-.proto-save-item.is-success { background: #f0fdfa; color: #0f766e; }
-.proto-save-item p { margin: 2px 0 0; color: #334155; font-size: 14px; }
-/* Parcel detail and analysis cards: real-app .parcel-result-card look (map.css:271) */
-.proto-map-parcel-sheet { display: grid; gap: 12px; }
-.proto-result-card { display: grid; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
-.proto-result-card h3 { margin: 0; color: #111827; font-size: 16px; font-weight: 700; line-height: 1.5; }
-.proto-result-card dl { display: grid; gap: 10px; margin: 0; }
-.proto-result-card dl > div { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 10px; align-items: baseline; }
-.proto-result-card dt { color: #64748b; font-size: 14px; line-height: 1.5; }
-.proto-result-card dd { margin: 0; color: #111827; font-size: 15px; line-height: 1.5; overflow-wrap: break-word; }
-.proto-result-note { margin: 0; color: #64748b; font-size: 13px; line-height: 1.5; }
-.proto-card-button { width: 100%; min-height: 44px; }
-.proto-result-card .proto-primary-cta { width: 100%; }
-.proto-suit-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; margin-right: 4px; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 700; line-height: 1.5; }
-.proto-suit-s1 { background: #15803d; color: #ffffff; }
-.proto-suit-s2 { background: #ca8a04; color: #111827; }
-.proto-suit-s3 { background: #ea580c; color: #ffffff; }
-.proto-suit-n { background: #dc2626; color: #ffffff; }
-.proto-map-soil-correct > summary.proto-card-button { box-sizing: border-box; display: flex; justify-content: center; gap: 8px; color: #374151; }
-.proto-map-soil-correct[open] > summary.proto-card-button { color: #374151; }
-.proto-more-card > summary { display: grid; gap: 2px; min-height: 44px; cursor: pointer; list-style: none; }
-.proto-more-card > summary::-webkit-details-marker { display: none; }
-.proto-more-card > summary h3::after { content: " ▾"; color: #64748b; }
-.proto-more-card[open] > summary h3::after { content: " ▴"; }
-.proto-more-hint { color: #64748b; font-size: 14px; line-height: 1.5; }
-.proto-more-body { display: grid; gap: 12px; }
-.proto-more-card .proto-map-fact-field { margin: 0; padding: 0; border: 0; }
-.proto-more-card .proto-map-fact-field legend { padding: 0; color: #374151; font-size: 14px; font-weight: 700; }
-.proto-more-history { display: grid; gap: 6px; }
-.proto-result-card .proto-more-history { margin: 0; padding: 0; list-style: none; }
+
+@media (max-width: 700px) {
+  /* The bar already includes the phone's safe area. */
+  body.proto-page > .mobile-location-launcher:not([hidden]) { bottom: calc(42px + max(var(--proto-tabbar-h, 0px), env(safe-area-inset-bottom))); }
+  body.proto-page .mobile-point-actions:not([hidden]) { bottom: calc(24px + max(var(--proto-tabbar-h, 0px), env(safe-area-inset-bottom))); }
+  body.proto-page .mobile-temporary-parcels-button:not([hidden]) { bottom: calc(16px + max(var(--proto-tabbar-h, 0px), env(safe-area-inset-bottom))); }
+  body.proto-page .temporary-parcel-panel { bottom: calc(76px + max(var(--proto-tabbar-h, 0px), env(safe-area-inset-bottom))); }
+  body.proto-page .hazard-legend.is-mobile-expanded .hazard-legend-content { bottom: calc(24px + max(var(--proto-tabbar-h, 0px), env(safe-area-inset-bottom))); }
+  /* The map page sets the drawer's bottom inline, in pixels without the bar. */
+  body.proto-page .leaflet-control-layers.is-mobile-drawer-open,
+  body.proto-page .mobile-layer-drawer-scrim:not([hidden]) { margin-bottom: max(0px, calc(var(--proto-tabbar-h, 0px) - 88px)); }
+  body.proto-page .app-sidebar { right: 0; bottom: var(--proto-tabbar-h, 0px); }
+}

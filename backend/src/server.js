@@ -10,6 +10,7 @@ const cors = require("cors");
 const healthRoutes = require("./routes/healthRoutes");
 const pgConnectRoutes = require("./routes/pgConnectRoutes");
 const parcelRoutes = require("./routes/parcelRoutes");
+const { createPlanningRoutes } = require("./routes/planningRoutes");
 const riceSuitabilityRoutes = require("./routes/riceSuitabilityRoutes");
 const locationReportRoutes = require("./routes/locationReportRoutes");
 const exploreRoutes = require("./routes/exploreRoutes");
@@ -75,6 +76,7 @@ const activeParcelRoutes = dependencies.lineTokenService || dependencies.googleI
   })
   : parcelRoutes;
 app.use("/api/parcels", activeParcelRoutes);
+app.use("/api/planning", createPlanningRoutes({ lineTokenService: dependencies.lineTokenService }));
 app.use("/api/line", dependencies.lineController
   ? lineRoutes.createLineRoutes(dependencies.lineController)
   : lineRoutes);

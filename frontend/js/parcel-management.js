@@ -672,6 +672,7 @@
             );
             renderParcelCards(container);
             handlers.onParcelUpdated?.(updatedParcel);
+            notifyParcelsChanged("changed");
           });
         })),
         disableWhenOffline(makeButton(TEXT.editBoundary, () => handlers.onEditBoundary?.(parcel))),
@@ -688,6 +689,12 @@
     });
   }
 
+  // Lets other parts of a page follow the parcel list without owning it.
+  function notifyParcelsChanged(status) {
+    if (typeof window.dispatchEvent !== "function" || typeof window.CustomEvent !== "function") return;
+    window.dispatchEvent(new window.CustomEvent("map-parcels-changed", { detail: { status } }));
+  }
+
   function applyLoadedParcels(result, requestRevision) {
     if (!window.MapParcelState.shouldAcceptListResponse(requestRevision, listRevision)) {
       return { stale: true };
@@ -701,6 +708,7 @@
     } catch (error) {
       layerResult = { skipped: cachedParcels.length };
     }
+    notifyParcelsChanged("loaded");
     return { stale: false, parcels: cachedParcels, layerResult };
   }
 
@@ -711,7 +719,10 @@
 
     const requestRevision = ++listRevision;
     activeListRequest = window.MapApi.listMyParcels()
-      .then((result) => applyLoadedParcels(result, requestRevision))
+      .then((result) => applyLoadedParcels(result, requestRevision), (error) => {
+        notifyParcelsChanged("failed");
+        throw error;
+      })
       .finally(() => {
         activeListRequest = null;
       });
@@ -929,6 +940,7 @@
         renderParcelCards(listContainer);
       }
       handlers.onParcelDeleted?.(parcel.id);
+      notifyParcelsChanged("changed");
       setStatus(document.getElementById("my-parcels-status"), TEXT.deleted, "success");
     });
     actions.append(cancelButton, deleteButton);
@@ -992,6 +1004,7 @@
     if (list) {
       renderParcelCards(list);
     }
+    notifyParcelsChanged("changed");
   }
 
   function upsertCachedParcel(parcel) {
@@ -1009,6 +1022,7 @@
     if (list) {
       renderParcelCards(list);
     }
+    notifyParcelsChanged("changed");
   }
 
   function init(options = {}) {
@@ -1023,8 +1037,11 @@
       syncMyParcelsButton();
       if (liffReady) {
         refreshSavedParcelsState();
+      } else {
+        notifyParcelsChanged("signed-out");
       }
     },
+    getParcels: () => cachedParcels.slice(),
     renderSaveAction,
     openSaveSheet,
     openEditSheet,

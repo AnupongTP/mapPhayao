@@ -29,55 +29,133 @@
   };
   let iconCounter = 0;
 
-  if (!LOGIC.isPrototypeHost(window.location.hostname)) {
-    window.location.replace("index.html");
-    return;
-  }
+  if (!LOGIC.isPrototypeHost(window.location.hostname)) return;
 
-  let storage;
-  try { storage = window.localStorage; } catch {
-    storage = { getItem() { throw new Error("storage unavailable"); }, setItem() { throw new Error("storage unavailable"); }, removeItem() { throw new Error("storage unavailable"); } };
-  }
-    const loaded = LOGIC.loadState(storage, DATA, new Date());
-  const state = loaded.state;
-  let persistent = loaded.persistent;
+  const STORE = window.ProtoStore;
+  const BRIDGE = window.ProtoBridge;
+  const UI_KEY = "farmtech.tabs.ui.v1";
+  const SAVE_FAILED = "บันทึกไม่สำเร็จ ลองอีกครั้ง";
+  const SAVE_CONFLICT = "ข้อมูลนี้ถูกแก้จากเครื่องอื่นแล้ว โหลดข้อมูลล่าสุดให้แล้ว";
+  const SIM_BLOCKED = "ออกจากวันที่จำลองก่อนบันทึก";
+  const DEFAULT_SETTINGS = { alerts: { A1: true, A2: true, A3: true, A4: true, forecast: true }, quietHours: true, channel: "line" };
+  // The browser keeps display choices only. Plans and field work live in the database.
+  const state = { selectedParcelId: null, simulatedDate: null, degraded: false, ...readUi() };
+  let session = BRIDGE.getState();
+  let settled = false;
+  let tabChosen = false;
+  let saveBusy = false;
   let activeSheet = null;
   let toastTimer = null;
   let marketMode = "price";
   let marketParcelId = null;
-  const marketTouched = new Set();
-  const marketCropByParcel = {};
   let marketCommodity = null;
   let marketSelectedIndex = 11;
   let chatMessages = [];
   let photoUrl = null;
-  let route = { tab: "map", draw: false };
+  let route = { tab: "map" };
   let lastRenderKey = "";
-  let mapController = null;
   let planController = null;
   let tabBarForcedHidden = false;
   let surveyIndex = 0;
   let surveySummaryOpen = false;
-  let settingsNeedRefresh = false;
-  applyRoundedDefaultCosts();
+  let surveyAnswers = {};
+  let accountProfile = null;
+  const aiConfirmed = new Set();
+  const profitDrafts = new Map();
+  const profitStatus = new Map();
+  let profitTimer = null;
+  let profitTimerParcel = null;
+  const coveredByPane = new Set();
+
+  function readUi() {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(UI_KEY)) || {};
+      return {
+        selectedParcelId: typeof saved.selectedParcelId === "string" ? saved.selectedParcelId : null,
+        simulatedDate: /^\d{4}-\d{2}-\d{2}$/.test(saved.simulatedDate || "") ? saved.simulatedDate : null,
+      };
+    } catch { return {}; }
+  }
+
+  function saveUi() {
+    try { window.localStorage.setItem(UI_KEY, JSON.stringify({ selectedParcelId: state.selectedParcelId, simulatedDate: state.simulatedDate })); }
+    catch { /* private mode may block storage; the choices then last for this visit */ }
+  }
 
   const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-  const allParcels = () => PARCELS.allParcels(state, DATA);
-  const currentParcel = () => allParcels().find((parcel) => parcel.id === state.selectedParcelId) || allParcels()[0] || DATA.parcels[0];
-  const parcelState = (parcel = currentParcel()) => {
-    const id = typeof parcel === "string" ? parcel : parcel.id;
-    const source = typeof parcel === "string" ? allParcels().find((item) => item.id === id) : parcel;
-    return state.parcels[id] || state.userParcels.find((item) => item.id === id) || { water: source?.water || {}, cycle: source?.cycle || {} };
-  };
-  const currentCycle = (parcel = currentParcel()) => parcelState(parcel).cycle;
-  const cropFor = (parcel = currentParcel(), cycle = currentCycle(parcel)) => cycle.plan?.crop || parcel.crop;
-  const cropName = (crop) => crop === "rice" ? "ข้าว" : "ข้าวโพด";
   const today = () => {
     const date = LOGIC.asDate(state.simulatedDate || new Date());
     date.setHours(9, 0, 0, 0);
     return date;
   };
-  const waterFor = (parcel = currentParcel()) => parcelState(parcel).water;
+  const realTodayIso = () => LOGIC.dateIso(new Date());
+  const defaultPlan = () => {
+    const starts = LOGIC.defaultPlanStarts(today());
+    return { A: LOGIC.dateIso(starts.A), B: LOGIC.dateIso(starts.B) };
+  };
+  const allParcels = () => session.parcels;
+  const currentParcel = () => allParcels().find((parcel) => parcel.id === state.selectedParcelId) || allParcels()[0] || null;
+  const cropName = (crop) => crop === "rice" ? "ข้าว" : "ข้าวโพด";
+  const settings = () => {
+    const saved = STORE.getExtras().settings;
+    return { ...DEFAULT_SETTINGS, ...saved, alerts: { ...DEFAULT_SETTINGS.alerts, ...(saved.alerts || {}) } };
+  };
+
+  function harvestDateFor(varietyId, plantedDate) {
+    const stages = varietyId && plantedDate ? LOGIC.computeStages(varietyId, plantedDate, DATA) : null;
+    return stages && !stages.tooLate ? LOGIC.dateIso(stages.harvest) : null;
+  }
+
+  // What a parcel looks like before anything about it has been saved.
+  function startingCycle(parcel) {
+    const cycle = {
+      id: null, version: 0, status: "planning", crop: parcel.crop, varietyName: parcel.varietyName, calcVariety: parcel.varietyId,
+      method: parcel.method, plan: null, plantedDate: null, plantedDateSource: null, harvestDate: null, estimate: null,
+      harvest: null, water: null, alerts: {}, activities: [],
+    };
+    if (!parcel.crop || !parcel.plantingDate || parcel.plantingDate <= realTodayIso()) return cycle;
+    return { ...cycle, status: "planned", plan: { crop: parcel.crop, variety: parcel.varietyId, method: parcel.method, A: parcel.plantingDate, B: null, selected: "A" } };
+  }
+
+  // A round answered "ปลูกแล้ว" follows the date, crop and variety of the parcel on the map.
+  function followParcel(parcel, cycle) {
+    if (cycle.status === "planted" && cycle.plantedDateSource === "parcel" && parcel.crop && (cycle.crop !== parcel.crop || cycle.varietyName !== parcel.varietyName)) {
+      const sameCrop = cycle.crop === parcel.crop;
+      cycle = { ...cycle, crop: parcel.crop, varietyName: parcel.varietyName, calcVariety: parcel.varietyId, plan: null, method: sameCrop ? cycle.method : parcel.method, estimate: sameCrop ? cycle.estimate : null };
+      cycle.harvestDate = harvestDateFor(cycle.calcVariety, cycle.plantedDate);
+    }
+    const plantedDate = BRIDGE.effectivePlantedDate(parcel, cycle, realTodayIso());
+    if (plantedDate === cycle.plantedDate) return cycle;
+    return { ...cycle, plantedDate, harvestDate: harvestDateFor(cycle.plan?.variety || cycle.calcVariety || parcel.varietyId, plantedDate) };
+  }
+
+  function viewFor(parcel) {
+    if (!parcel) return null;
+    const saved = STORE.cycleFor(parcel.id);
+    const cycle = saved ? followParcel(parcel, saved) : startingCycle(parcel);
+    const crop = cycle.plan?.crop || cycle.crop || parcel.crop;
+    const wanted = cycle.plan?.variety || cycle.calcVariety || (crop === parcel.crop ? parcel.varietyId : null);
+    const varietyId = DATA.varieties[wanted] ? wanted : null;
+    const water = { confirmed: false, access: "unsure", fromMonth: null, toMonth: null, limits: "", ...(cycle.water || {}), ...parcel.water };
+    return {
+      source: parcel, saved: Boolean(saved), crop, varietyId, water,
+      supported: Boolean(crop),
+      unanswered: !saved && Boolean(parcel.crop && parcel.plantingDate) && parcel.plantingDate <= realTodayIso(),
+      parcel: { ...parcel, crop, varietyId, water, commodityId: crop === "maize" ? "maize_feed" : DATA.varieties[varietyId]?.commodity || "rice_jasmine" },
+      cycle: { ...cycle, crop, water, history: STORE.historyFor(parcel.id) },
+      varietyLabel: varietyLabel(parcel, crop, varietyId),
+    };
+  }
+
+  // The farmer's own variety name comes first; the variety used for dates is named only when it differs.
+  function varietyLabel(parcel, crop, varietyId) {
+    const calculated = DATA.varieties[varietyId]?.name || "";
+    if (crop !== parcel.crop || !parcel.varietyName || parcel.varietyId) return calculated || parcel.varietyName || "ไม่ระบุพันธุ์";
+    return calculated ? `${parcel.varietyName} (คำนวณด้วย ${calculated})` : parcel.varietyName;
+  }
+
+  const currentView = () => viewFor(currentParcel());
+  const viewById = (id) => viewFor(allParcels().find((parcel) => parcel.id === id));
   const thaiDate = (value, options = {}) => {
     const formatted = LOGIC.thaiShortDate(value);
     if (formatted === "—" || Object.keys(options).length === 0) return formatted;
@@ -89,28 +167,24 @@
     return date.toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   };
   const thaiNumber = (value, decimals = 0) => Number(value || 0).toLocaleString("th-TH", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-  const varietyFor = (id) => DATA.varieties[id] || DATA.varieties[currentParcel().varietyId];
-  const cycleSeasonDate = (parcel = currentParcel()) => {
-    const cycle = currentCycle(parcel);
-    return cycle.plantedDate || cycle.plan?.[cycle.plan.selected || "A"] || state.defaultPlan.A;
-  };
-  const cycleSeason = (parcel = currentParcel()) => LOGIC.seasonLabel(cropFor(parcel), cycleSeasonDate(parcel));
-  const statusText = (status) => ({ planning: "ยังไม่ได้วางแผน", planned: "วางแผนปลูกแล้ว", planted: "กำลังปลูก", harvested: "เก็บเกี่ยวแล้ว" })[status] || "ยังไม่ได้วางแผน";
-  const compareTableRole = ["tab", "le"].join("");
+  const cycleStart = (cycle) => cycle.plantedDate || cycle.plan?.[cycle.plan.selected || "A"] || null;
+  const contextLine = (view) => [view.supported && !view.unanswered ? LOGIC.seasonLabel(view.crop, cycleStart(view.cycle) || defaultPlan().A) : "", view.supported ? view.varietyLabel : view.source.cropLabel, view.source.areaText].filter(Boolean).join(" · ");
+  const statusText = (view) => !view.supported ? "ยังวางแผนไม่ได้" : view.unanswered ? "ยังไม่ได้ตอบ" : ({ planning: "ยังไม่ได้วางแผน", planned: "วางแผนปลูกแล้ว", planted: "กำลังปลูก", harvested: "เก็บเกี่ยวแล้ว" })[view.cycle.status];
   const LIVE = window.ProtoLive || null;
   const liveData = { forecast: {}, history: {}, prices: {}, markets: {} };
   const livePending = new Set();
   let liveRenderDeferred = false;
   const isReal = (result) => Boolean(result) && ["live", "cached", "snapshot"].includes(result.status);
-  const parcelCentroid = (parcel) => PARCELS.centroid(parcel.polygon || parcel.points || []);
-  const commodityFor = (parcel = currentParcel(), cycle = currentCycle(parcel)) => (cropFor(parcel, cycle) === "maize" ? "maize_feed" : parcel.commodityId);
-  const liveParcelKey = (parcel = currentParcel()) => PARCELS.liveKey(...parcelCentroid(parcel));
-  const liveForecast = (parcel = currentParcel()) => liveData.forecast[liveParcelKey(parcel)] || null;
-  const liveHistory = (parcel = currentParcel()) => liveData.history[liveParcelKey(parcel)] || null;
+  const commodityFor = (view) => view?.supported ? view.parcel.commodityId : "rice_jasmine";
+  const liveParcelKey = (parcel) => parcel?.point ? PARCELS.liveKey(...parcel.point) : null;
+  const liveForecast = (parcel) => liveData.forecast[liveParcelKey(parcel)] || null;
+  const liveHistory = (parcel) => liveData.history[liveParcelKey(parcel)] || null;
   const livePrices = (commodity) => liveData.prices[commodity] || null;
+  // สศก. publishes no glutinous paddy price in the data used here.
+  const hasRealPrice = (commodity) => Boolean(LIVE?.PRODUCT_NAMES?.[commodity]);
   const liveMarkets = (commodity) => liveData.markets[commodity] || null;
   const sourceLink = (source) => `<a class="proto-source-link" href="${esc(source.url)}" target="_blank" rel="noopener">${esc(source.label)}</a>`;
-  const visibleAlerts = (alerts) => alerts.filter((alert) => state.settings?.alerts?.[alert.id] !== false);
+  const visibleAlerts = (alerts) => alerts.filter((alert) => settings().alerts[alert.id] !== false);
 
   function needLive(kind, key, load) {
     const id = `${kind}:${key}`;
@@ -123,41 +197,29 @@
       livePending.delete(id);
       if (requestedDegraded !== Boolean(state.degraded)) return;
       liveData[kind][key] = { ...result, degraded: requestedDegraded };
-      if (kind === "prices" && isReal(result)) applyLivePrice(key, result);
-      scheduleLiveRender();
+      scheduleRender();
     }, () => { livePending.delete(id); });
   }
 
   function requestLive() {
-    if (!LIVE) return;
+    if (!LIVE || route.tab === "map") return;
     LIVE.setDegraded(Boolean(state.degraded));
     const parcel = currentParcel();
-    const [lat, lon] = parcelCentroid(parcel);
     const key = liveParcelKey(parcel);
-    needLive("forecast", key, () => LIVE.getForecast(lat, lon));
-    needLive("history", key, () => LIVE.getRainHistory(lat, lon));
-    const commodity = marketCommodity || commodityFor(parcel);
-    needLive("prices", commodity, () => LIVE.getPrices(commodity));
-    needLive("markets", commodity, () => LIVE.getMarketPrices(commodity));
-  }
-
-  function applyLivePrice(commodity, result) {
-    const weekly = Math.round(Number(result.data?.weekly?.value));
-    if (!Number.isFinite(weekly) || weekly <= 0) return;
-    let changed = false;
-    for (const parcel of DATA.parcels) {
-      const cycle = state.parcels?.[parcel.id]?.cycle;
-      if (!cycle?.estimate || commodityFor(parcel, cycle) !== commodity) continue;
-      const demoDefaults = LOGIC.estimateDefaults({ ...parcel, crop: cropFor(parcel, cycle), commodityId: commodity }, DATA);
-      if (estimateMatchesDefaults(cycle.estimate, demoDefaults)) {
-        cycle.estimate = { ...cycle.estimate, priceBahtPerTon: weekly };
-        changed = true;
-      }
+    if (key) {
+      // Outside weather services get the parcel's position to about 1 km, never the exact place.
+      const [lat, lon] = parcel.point.map((value) => Math.round(value * 100) / 100);
+      needLive("forecast", key, () => LIVE.getForecast(lat, lon));
+      needLive("history", key, () => LIVE.getRainHistory(lat, lon));
     }
-    if (changed) save();
+    // The parcel's own list is always needed: it sets the first price in the profit form.
+    for (const commodity of new Set([marketCommodity, commodityFor(currentView())].filter(Boolean))) {
+      needLive("prices", commodity, () => LIVE.getPrices(commodity));
+      needLive("markets", commodity, () => LIVE.getMarketPrices(commodity));
+    }
   }
 
-  function scheduleLiveRender() {
+  function scheduleRender() {
     const active = document.activeElement;
     const typing = active && app.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName);
     if (typing || !overlay.hidden) { liveRenderDeferred = true; return; }
@@ -167,7 +229,7 @@
 
   function anyRealData() {
     const parcel = currentParcel();
-    const commodity = marketCommodity || commodityFor(parcel);
+    const commodity = marketCommodity || commodityFor(currentView());
     return [liveForecast(parcel), liveHistory(parcel), livePrices(commodity), liveMarkets(commodity)].some(isReal);
   }
 
@@ -184,98 +246,211 @@
     return window.MapUiIcons?.create(name)?.outerHTML || "";
   }
 
-  function save() {
-    if (!persistent) return;
-    if (!LOGIC.saveState(storage, state)) persistent = false;
+  // --- Saving ---
+
+  function saveBlockedReason() {
+    if (state.simulatedDate) return SIM_BLOCKED;
+    const status = STORE.getStatus();
+    if (session.login !== "signed-in") return "เข้าสู่ระบบผ่าน LINE ก่อนบันทึก";
+    if (status === "unavailable") return "ยังบันทึกไม่ได้ในตอนนี้ แผนที่ยังใช้ได้ตามปกติ";
+    if (status !== "ready") return "ยังโหลดข้อมูลที่บันทึกไว้ไม่เสร็จ ลองอีกครั้ง";
+    return "";
   }
+
+  const saveCycle = (parcel, change) => STORE.saveCycle(parcel.id, (latest) => change(latest ? followParcel(parcel, latest) : startingCycle(parcel)));
+
+  // Runs one save. The form stays open with its values until the server has accepted it.
+  async function runSave(button, work, message) {
+    if (saveBusy) return false;
+    const blocked = saveBlockedReason();
+    if (blocked) { showToast(blocked); return false; }
+    saveBusy = true;
+    const label = button?.innerHTML;
+    if (button) { button.disabled = true; button.textContent = "กำลังบันทึก"; }
+    const restore = () => { if (button?.isConnected) { button.disabled = false; button.innerHTML = label; } };
+    try {
+      await work();
+    } catch (error) {
+      if (error.stale) return false;
+      restore();
+      if (error.conflict) { planController?.forget(); scheduleRender(); }
+      showToast(error.conflict ? SAVE_CONFLICT : error.statusCode === 401 ? "หมดเวลาเข้าสู่ระบบ ปิดแล้วเปิดใหม่จาก LINE" : error.statusCode === 400 ? "บันทึกไม่ได้ ตรวจตัวเลขและข้อความอีกครั้ง" : SAVE_FAILED);
+      return false;
+    } finally {
+      saveBusy = false;
+    }
+    if (!overlay.hidden && overlay.contains(button)) closeOverlay();
+    if (overlay.hidden) render(); else liveRenderDeferred = true;
+    if (message) showToast(message);
+    return true;
+  }
+
+  // For small notes such as "alert opened": never bothers the farmer when it fails.
+  function saveQuietly(parcel, change) {
+    if (saveBlockedReason()) return;
+    saveCycle(parcel, change).then(scheduleRender, (error) => { if (!error.stale) scheduleRender(); });
+  }
+
+  function loadPlans() {
+    const loading = STORE.load();
+    scheduleRender();
+    return loading.then(scheduleRender);
+  }
+
+  function clearUserData() {
+    clearTimeout(profitTimer);
+    profitTimer = null;
+    STORE.reset();
+    planController?.forget();
+    profitDrafts.clear();
+    profitStatus.clear();
+    aiConfirmed.clear();
+    chatMessages = [];
+    marketParcelId = null;
+    marketCommodity = null;
+    accountProfile = null;
+    surveyAnswers = {};
+    clearPhotoPreview();
+    if (!overlay.hidden) closeOverlay();
+  }
+
+  function onSession(next) {
+    if (next.userId !== session.userId) clearUserData();
+    session = next;
+    if (session.userId && STORE.getStatus() === "idle") { void loadPlans(); return; }
+    scheduleRender();
+  }
+
+  // --- Navigation ---
 
   function routeInfo(hash = window.location.hash) {
     const value = String(hash || "").replace(/^#/, "");
-    if (value === "map/draw") return { tab: "map", draw: true };
-    if (value === "map" || !value) return { tab: "map", draw: false };
-    if (value === "plan") return { tab: "plan", draw: false };
+    if (value === "map" || !value) return { tab: "map" };
+    if (["plan", "price", "ask"].includes(value)) return { tab: value };
     if (value.startsWith("plan/")) {
-      const id = decodeURIComponent(value.slice(5));
-      const exists = allParcels().some((parcel) => parcel.id === id);
-      return exists ? { tab: "plan", parcelId: id, draw: false } : { tab: "plan", draw: false, unknownParcel: true };
+      let id = "";
+      try { id = decodeURIComponent(value.slice(5)); } catch { /* a broken link opens the list */ }
+      return { tab: "plan", parcelId: id };
     }
-    if (value === "price" || value === "ask") return { tab: value, draw: false };
-    return { tab: "map", draw: false, invalid: true };
+    return { tab: "map", invalid: true };
+  }
+
+  function writeHash(hash) {
+    if (settled && window.location.hash !== hash) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
+  }
+
+  function open(next) {
+    flushProfit();
+    if (!overlay.hidden) closeOverlay();
+    if (next.tab !== "ask") clearPhotoPreview();
+    route = next;
+    if (route.parcelId && route.parcelId !== state.selectedParcelId) marketCommodity = null;
+    if (route.parcelId) { state.selectedParcelId = route.parcelId; marketParcelId = route.parcelId; }
+    saveUi();
+    writeHash(route.parcelId ? `#plan/${encodeURIComponent(route.parcelId)}` : `#${route.tab}`);
+    render();
   }
 
   function go(hash) {
-    const normalized = String(hash).startsWith("#") ? String(hash) : `#${hash}`;
-    const nextRoute = routeInfo(normalized);
-    if (route.draw && !nextRoute.draw && mapController?.cancelDrawIfNeeded?.(normalized)) return;
-    route = nextRoute;
-    if (route.unknownParcel) {
-      window.history.replaceState(null, "", `${window.location.pathname}#plan`);
-      route = { tab: "plan", draw: false };
-    } else if (window.location.hash !== normalized) window.history.replaceState(null, "", `${window.location.pathname}${normalized}`);
-    state.tab = route.tab;
-    if (route.parcelId) state.selectedParcelId = route.parcelId;
-    if (!overlay.hidden) closeOverlay();
-    save();
-    render();
-    if (nextRoute.unknownParcel) showToast("ไม่พบแปลงนี้");
-    if (nextRoute.invalid) showToast("ไม่พบหน้านี้");
+    const next = routeInfo(String(hash));
+    open(next);
+    if (next.invalid) showToast("ไม่พบหน้านี้");
+  }
+
+  function setTab(tab) {
+    tabChosen = true;
+    open({ tab: tabNames[tab] ? tab : "map" });
+  }
+
+  const MAP_BUSY_CLASSES = ["mobile-parcel-drawing", "desktop-parcel-drawing", "result-map-view"];
+  const isTextField = (node) => Boolean(node?.matches?.('textarea, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="button"]):not([type="submit"])'));
+
+  // Shows or hides the tab bar and tells the map's own bottom controls how much room it takes.
+  function updateTabBar() {
+    const tabBar = app.querySelector(".proto-tabbar");
+    if (!tabBar) return;
+    const active = document.activeElement;
+    const mapBusy = route.tab === "map" && (MAP_BUSY_CLASSES.some((name) => document.body.classList.contains(name))
+      || (isTextField(active) && !app.contains(active) && !overlay.contains(active)));
+    app.classList.toggle("proto-map-busy", mapBusy);
+    tabBar.hidden = tabBarForcedHidden || mapBusy;
+    const height = `${tabBar.hidden ? 0 : Math.ceil(tabBar.getBoundingClientRect().height)}px`;
+    if (document.body.style.getPropertyValue("--proto-tabbar-h") !== height) document.body.style.setProperty("--proto-tabbar-h", height);
   }
 
   function setTabBarHidden(hidden) {
     tabBarForcedHidden = Boolean(hidden);
-    const tabBar = app.querySelector(".proto-tabbar");
-    if (tabBar) tabBar.hidden = tabBarForcedHidden || (!overlay.hidden && Boolean(overlay.querySelector("input, select, textarea")));
+    updateTabBar();
+  }
+
+  // The map stays mounted. While another tab covers it, keyboard and screen readers skip it.
+  function coverMap(covered) {
+    if (!covered) { coveredByPane.forEach((node) => { node.inert = false; }); coveredByPane.clear(); return; }
+    for (const node of document.body.children) {
+      if ([app, overlay, toastNode].includes(node) || ["SCRIPT", "STYLE", "DIALOG"].includes(node.tagName) || node.inert) continue;
+      if ((Number(getComputedStyle(node).zIndex) || 0) >= 1110) continue;
+      node.inert = true;
+      coveredByPane.add(node);
+    }
   }
 
   const appContext = {
-    state: () => state, save, render, today: () => today(), data: DATA, logic: LOGIC, parcels: PARCELS, live: LIVE,
-    icon, showToast, openOverlay, closeOverlay, go, allParcels, setCloseGuard,
-    parcelState: (id) => parcelState(id), setTabBarHidden, openWaterSheet,
-    liveForecast: (id) => liveForecast(allParcels().find((item) => item.id === id) || currentParcel()),
-    liveHistory: (id) => liveHistory(allParcels().find((item) => item.id === id) || currentParcel()),
+    state: () => state, render, today: () => today(), data: DATA, logic: LOGIC, parcels: PARCELS,
+    icon, showToast, openOverlay, closeOverlay, go, openWaterSheet, allParcels, defaultPlan,
+    view: viewById, runSave, saveCycle, saveQuietly, store: STORE, harvestDateFor, notices, gate, estimateFor,
+    liveForecast: (id) => liveForecast(allParcels().find((item) => item.id === id)),
+    liveHistory: (id) => liveHistory(allParcels().find((item) => item.id === id)),
     visibleAlerts, thaiDate: (value) => thaiDate(value), thaiNumber: (value, decimals = 0) => thaiNumber(value, decimals),
   };
 
-  function setTab(tab, updateHash = true) {
-    if (!tabNames[tab]) tab = "map";
-    if (route.draw && tab !== "map" && mapController?.cancelDrawIfNeeded?.(`#${tab}`)) return;
-    if (tab !== state.tab && !overlay.hidden) closeOverlay();
-    route = { tab, draw: false };
-    state.tab = tab;
-    save();
-    if (updateHash && window.location.hash !== `#${tab}`) window.history.replaceState(null, "", `#${tab}`);
-    if (tab !== "ask") clearPhotoPreview();
-    render();
+  // The reason the farmer's parcels cannot be shown, or "" when they can.
+  function gate() {
+    const card = (title, text, button = "") => `<section class="proto-section"><div class="proto-empty-state"><h2>${title}</h2>${text ? `<p>${text}</p>` : ""}${button}</div></section>`;
+    if (session.login === "connecting") return card("กำลังเชื่อมต่อ…", "รอสักครู่ กำลังโหลดแปลงของคุณ");
+    if (session.login === "signed-out") return card("เข้าสู่ระบบผ่าน LINE เพื่อดูแปลงของคุณ", "เปิดหน้านี้จากเมนูใน LINE แล้วแปลงของคุณจะขึ้นที่นี่");
+    if (allParcels().length) return "";
+    if (session.stale) return card("โหลดรายการแปลงไม่สำเร็จ", "ตรวจอินเทอร์เน็ต แล้วเปิดหน้านี้อีกครั้ง");
+    return card("ยังไม่มีแปลง", "วาดแปลงบนแผนที่ก่อน แล้วแปลงจะขึ้นที่นี่เอง", `<button class="proto-button proto-button-primary" data-proto-action="go-map">ไปวาดแปลงที่แผนที่</button>`);
+  }
+
+  function notices() {
+    if (session.login !== "signed-in") return "";
+    const status = STORE.getStatus();
+    return [
+      session.stale && allParcels().length ? `<div class="proto-banner" role="status">ข้อมูลอาจไม่ล่าสุด · โหลดรายการแปลงใหม่ไม่สำเร็จ</div>` : "",
+      status === "failed" ? `<div class="proto-banner proto-banner-action" role="status"><span>โหลดแผนที่บันทึกไว้ไม่สำเร็จ</span><button class="proto-button proto-button-neutral" data-proto-action="plans-reload">ลองอีกครั้ง</button></div>` : "",
+      status === "unavailable" ? `<div class="proto-banner" role="status">ยังบันทึกแผนไม่ได้ในตอนนี้ แผนที่ยังใช้ได้ตามปกติ</div>` : "",
+    ].join("");
   }
 
   function render() {
-    const parcel = currentParcel();
-    const cycle = currentCycle(parcel);
-    const variety = varietyFor(cycle.plan?.variety || parcel.varietyId);
-    const dateLine = state.simulatedDate ? `<button class="proto-simbar" data-proto-action="real-date">วันที่จำลอง: ${esc(thaiDate(state.simulatedDate))} · ใช้วันที่จริง</button>` : "";
-    const stale = state.degraded ? `<div class="proto-banner">โหมดจำลองขัดข้อง · หยุดสรุปที่ต้องใช้พยากรณ์ล่าสุด</div>` : "";
+    if (route.parcelId && session.login === "signed-in" && !session.stale && !allParcels().some((parcel) => parcel.id === route.parcelId)) {
+      route = { tab: "plan" };
+      writeHash("#plan");
+      showToast("ไม่พบแปลงนี้");
+    }
+    const activeTab = route.tab;
+    const mapScreen = activeTab === "map";
+    const view = currentView();
     // Keep the reader's place when the same screen is redrawn after a save or a choice.
-    const renderKey = `${route.tab}|${route.parcelId || ""}|${route.tab === "price" ? marketMode : ""}`;
+    const renderKey = `${activeTab}|${route.parcelId || ""}|${activeTab === "price" ? marketMode : ""}`;
     const previousMain = app.querySelector("#proto-main");
     const keepScroll = previousMain && renderKey === lastRenderKey ? previousMain.scrollTop : 0;
     lastRenderKey = renderKey;
-    if (mapController?.destroy) mapController.destroy();
-    if (planController?.destroy) planController.destroy();
-    const activeTab = route.tab;
-    const mapScreen = activeTab === "map";
-    const context = `<button class="proto-context" data-proto-action="switch-parcel"><span class="proto-context-icon">${icon("parcels")}</span><span class="proto-context-main"><strong>${esc(parcel.name)}</strong><span>${esc(cycleSeason(parcel))} · ${esc(variety.name)} · ${esc(parcel.areaText)}</span></span><span class="proto-context-chevron">${icon("chevron-down")}</span></button>`;
-    const header = mapScreen ? "" : `<header class="proto-header"><h1 class="proto-title">${esc(titles[activeTab] || "FarmTech")}</h1><div class="proto-header-actions"><span class="proto-demo-badge">${anyRealData() ? "ข้อมูลจริงบางส่วน" : "ข้อมูลสาธิต"}</span><button class="proto-icon-button" data-proto-action="menu" aria-label="เมนู">${icon("ellipsis-vertical")}</button></div></header>${activeTab === "price" ? context : ""}${dateLine}`;
-    const mapTop = mapScreen ? `<div class="proto-map-top-actions"><span class="proto-demo-badge">${anyRealData() ? "ข้อมูลจริงบางส่วน" : "ข้อมูลสาธิต"}</span><button class="proto-icon-button" data-proto-action="menu" aria-label="เมนู">${icon("ellipsis-vertical")}</button></div>` : "";
-    app.innerHTML = `${header}<main class="proto-main${mapScreen ? " proto-main-map" : ""}" id="proto-main">${mapTop}${stale}${!persistent ? `<div class="proto-storage-note">เบราว์เซอร์นี้ไม่ให้จำข้อมูล — ข้อมูลจะหายเมื่อปิดหน้า</div>` : ""}${renderTab()}</main>
-      <nav class="proto-tabbar" role="tablist" aria-label="เมนูหลัก" ${tabBarForcedHidden ? "hidden" : ""}>${["map", "plan", "price", "ask"].map((tab) => `<button class="proto-tab" role="tab" data-proto-tab="${tab}" aria-current="${activeTab === tab ? "page" : "false"}" aria-selected="${activeTab === tab}"><span class="proto-tab-icon">${icon(({ map: "map", plan: "calendar", price: "chart", ask: "ask" })[tab])}</span><span>${tabNames[tab]}</span></button>`).join("")}</nav>`;
-    if (activeTab === "map" && window.ProtoMap) {
-      mapController = mapController || window.ProtoMap.create(appContext);
-      const host = document.createElement("div"); host.id = "proto-map-host"; host.className = "proto-map-host";
-      app.querySelector("#proto-main").append(host);
-      mapController.render(host);
-      if (route.draw) mapController.startDraw();
+    planController?.destroy();
+    const menuButton = `<button class="proto-icon-button proto-menu-button" data-proto-action="menu" aria-label="เมนู">${icon("ellipsis-vertical")}</button>`;
+    const tabBar = `<nav class="proto-tabbar" role="tablist" aria-label="เมนูหลัก">${["map", "plan", "price", "ask"].map((tab) => `<button class="proto-tab" role="tab" data-proto-tab="${tab}" aria-current="${activeTab === tab ? "page" : "false"}" aria-selected="${activeTab === tab}"><span class="proto-tab-icon">${icon(({ map: "map", plan: "calendar", price: "chart", ask: "ask" })[tab])}</span><span>${tabNames[tab]}</span></button>`).join("")}</nav>`;
+    app.classList.toggle("proto-on-map", mapScreen);
+    if (mapScreen) {
+      app.innerHTML = `${menuButton}${tabBar}`;
+    } else {
+      const dateLine = state.simulatedDate ? `<button class="proto-simbar" data-proto-action="real-date">วันที่จำลอง: ${esc(thaiDate(state.simulatedDate))} · ใช้วันที่จริง</button>` : "";
+      const degraded = state.degraded ? `<div class="proto-banner">โหมดจำลองขัดข้อง · หยุดสรุปที่ต้องใช้พยากรณ์ล่าสุด</div>` : "";
+      const context = activeTab === "price" && view ? `<button class="proto-context" data-proto-action="switch-parcel"><span class="proto-context-icon">${icon("parcels")}</span><span class="proto-context-main"><strong>${esc(view.source.name)}</strong><span>${esc(contextLine(view))}</span></span><span class="proto-context-chevron">${icon("chevron-down")}</span></button>` : "";
+      const badge = activeTab !== "ask" && anyRealData() ? "ข้อมูลจริงบางส่วน" : "ข้อมูลสาธิต";
+      app.innerHTML = `<header class="proto-header"><h1 class="proto-title">${esc(titles[activeTab])}</h1><div class="proto-header-actions"><span class="proto-demo-badge">${badge}</span>${menuButton}</div></header>${context}${dateLine}<main class="proto-main" id="proto-main">${degraded}${activeTab === "ask" ? "" : notices()}${renderTab(view)}</main>${tabBar}`;
     }
-    if (activeTab === "plan" && window.ProtoPlan) {
+    if (activeTab === "plan") {
       planController = planController || window.ProtoPlan.create(appContext);
       const host = document.createElement("div"); host.id = "proto-plan-host"; host.className = "proto-plan-host";
       app.querySelector("#proto-main").append(host);
@@ -283,17 +458,15 @@
     }
     if (activeTab === "price" && marketMode === "profit") refreshProfitOutputs();
     if (keepScroll) { const main = app.querySelector("#proto-main"); if (main) main.scrollTop = keepScroll; }
+    coverMap(!mapScreen);
+    updateTabBar();
     requestLive();
   }
 
-  function renderTab() {
-    if (state.tab === "price") return renderMarket();
-    if (state.tab === "ask") return renderAi();
+  function renderTab(view) {
+    if (route.tab === "price") return renderMarket(view);
+    if (route.tab === "ask") return renderAi(view);
     return "";
-  }
-
-  function section(title, body, name = "") {
-    return `<section class="proto-section"${name ? ` aria-label="${esc(name)}"` : ""}><h2 class="proto-section-title">${title}</h2>${body}</section>`;
   }
 
   function renderFooter(note = "", options = {}) {
@@ -301,18 +474,21 @@
     return `<p class="${className}">${note ? `<span>${esc(note)}</span>` : ""}<span>เกณฑ์สาธิต v0.1 — ยังไม่ผ่านผู้เชี่ยวชาญ</span></p>`;
   }
 
-  function renderMarket() {
-    const parcel = marketMode === "profit" && marketParcelId ? (allParcels().find((item) => item.id === marketParcelId) || currentParcel()) : currentParcel();
-    const cycle = currentCycle(parcel);
+  function marketView() {
+    return viewById(marketParcelId) || currentView();
+  }
+
+  function renderMarket(selectedView) {
+    const view = marketMode === "profit" ? marketView() : selectedView;
+    const cycle = view?.cycle;
     const commodityKeys = Object.keys(DATA.prices);
-    const selectedCrop = marketCropByParcel[parcel.id] || cropFor(parcel, cycle);
-    marketCommodity = marketCommodity || (selectedCrop === "maize" ? "maize_feed" : parcel.commodityId);
-    if (!DATA.prices[marketCommodity]) marketCommodity = commodityKeys[0];
-    const priceData = DATA.prices[marketCommodity];
-    const estimate = cycle.estimate || defaultEstimate(parcel, cycle);
+    const wanted = marketCommodity || commodityFor(view);
+    const commodity = DATA.prices[wanted] ? wanted : commodityKeys[0];
+    const priceData = DATA.prices[commodity];
+    const estimate = view?.supported ? estimateFor(view) : null;
     const currentMonth = today().getMonth();
     const firstMonth = (currentMonth + 1) % 12;
-    const prices = livePrices(marketCommodity);
+    const prices = livePrices(commodity);
     const realPrices = isReal(prices) && prices.data?.monthly?.length ? prices.data : null;
     const points = realPrices
       ? realPrices.monthly.map((row) => ({ value: row.value, label: months[row.month - 1], full: `${months[row.month - 1]} ${row.yearTh}` }))
@@ -332,20 +508,22 @@
       const height = 12 + (maxValue === minValue ? 50 : (value - minValue) / (maxValue - minValue) * 65);
       return `<button class="proto-chart-item ${index === lastIndex ? "proto-is-current" : ""} ${index === selectedIndex ? "proto-is-selected" : ""}" data-proto-action="market-point" data-chart-index="${index}" data-chart-month="${point.label}" data-chart-value="${value}" aria-label="${point.full} ${thaiNumber(value)} บาท/ตัน" title="${point.full} ${thaiNumber(value)} บาท/ตัน"><span class="proto-chart-bar" style="height:${height}%"></span><span class="proto-chart-month">${index % 3 === lastIndex % 3 || index === lastIndex ? point.label : ""}</span></button>`;
     }).join("");
-    const markets = liveMarkets(marketCommodity);
+    const markets = liveMarkets(commodity);
     const realMarkets = isReal(markets) && Array.isArray(markets.data) && markets.data.length ? markets.data : null;
-    const buyers = DATA.buyers[marketCommodity] || [];
+    const buyers = DATA.buyers[commodity] || [];
     const freshness = state.degraded ? `ราคาล่าสุด ${thaiDate(LOGIC.addDays(today(), -3))} · รออัปเดต`
       : realPrices ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · ไฟล์ที่ดึงไว้ ${thaiTime(prices.fetchedAt)}`
-        : `ราคาเฉลี่ยทั้งประเทศ · สศก. · อัปเดต ${thaiDate(today())} · ข้อมูลสาธิต`;
-    const title = cycle.status === "harvested" && cycle.harvest ? `<section class="proto-section"><h2 class="proto-section-title">ผลจริงรอบนี้</h2><dl class="proto-output-list"><div class="proto-output-pair"><dt>ผลผลิต</dt><dd>${thaiNumber(cycle.harvest.yieldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ราคาขาย</dt><dd>${thaiNumber(cycle.harvest.priceBahtPerTon)} บาท/ตัน</dd></div><div class="proto-output-pair"><dt>ต้นทุนจริง</dt><dd>${thaiNumber(cycle.harvest.actualCostBaht)} บาท</dd></div><div class="proto-output-pair"><dt>ขายแล้ว</dt><dd>${thaiNumber(cycle.harvest.soldKg || 0)} กก.</dd></div><div class="proto-output-pair"><dt>กำไร (จากที่ขายได้จริง)</dt><dd>${thaiNumber((Number(cycle.harvest.soldKg) || 0) / 1000 * Number(cycle.harvest.priceBahtPerTon || 0) - Number(cycle.harvest.actualCostBaht || 0))} บาท</dd></div></dl></section>` : "";
-    const outputs = LOGIC.computeProfit(estimate);
+        : hasRealPrice(commodity) ? `ราคาเฉลี่ยทั้งประเทศ · สศก. · อัปเดต ${thaiDate(today())} · ข้อมูลสาธิต`
+          : "ราคาสินค้านี้เป็นข้อมูลสาธิต";
+    const title = cycle?.status === "harvested" && cycle.harvest ? `<section class="proto-section"><h2 class="proto-section-title">ผลจริงรอบนี้</h2><dl class="proto-output-list"><div class="proto-output-pair"><dt>ผลผลิต</dt><dd>${thaiNumber(cycle.harvest.yieldKg)} กก.</dd></div><div class="proto-output-pair"><dt>ราคาขาย</dt><dd>${thaiNumber(cycle.harvest.priceBahtPerTon)} บาท/ตัน</dd></div><div class="proto-output-pair"><dt>ต้นทุนจริง</dt><dd>${thaiNumber(cycle.harvest.actualCostBaht)} บาท</dd></div><div class="proto-output-pair"><dt>ขายแล้ว</dt><dd>${thaiNumber(cycle.harvest.soldKg || 0)} กก.</dd></div><div class="proto-output-pair"><dt>กำไร (จากที่ขายได้จริง)</dt><dd>${thaiNumber((Number(cycle.harvest.soldKg) || 0) / 1000 * Number(cycle.harvest.priceBahtPerTon || 0) - Number(cycle.harvest.actualCostBaht || 0))} บาท</dd></div></dl></section>` : "";
+    const outputs = estimate ? LOGIC.computeProfit(estimate) : null;
     const latestValue = realPrices?.weekly ? Math.round(realPrices.weekly.value) : values[lastIndex];
     const selectedMonth = points[selectedIndex]?.full || "";
     const selectedValue = values[selectedIndex];
     const priceCaption = realPrices
       ? `ราคาเฉลี่ยทั้งประเทศ${realPrices.weekly ? ` สัปดาห์ที่ ${realPrices.weekly.week} ${months[realPrices.weekly.month - 1]} ${realPrices.weekly.yearTh}` : ""} · ${sourceLink(prices.source)} · กราฟรายเดือน`
-      : `ราคาเฉลี่ยทั้งประเทศ ${months[currentMonth]} · สศก. · ข้อมูลสาธิต`;
+      : hasRealPrice(commodity) ? `ราคาเฉลี่ยทั้งประเทศ ${months[currentMonth]} · สศก. · ข้อมูลสาธิต`
+        : "ข้อมูลสาธิต · ยังไม่มีราคาจริงของสินค้านี้ ดูราคาที่จุดรับซื้อก่อนขาย";
     const buyerRows = realMarkets ? realMarkets.map((buyer) => `<article class="proto-buyer"><span class="proto-row-icon">${icon("pin")}</span><span class="proto-buyer-info"><strong>${esc(buyer.market)}</strong><small>ที่มา สศก. · ${esc(buyer.province || "—")} · <span class="proto-nowrap">${esc(thaiDate(buyer.date))}</span></small></span><strong>${thaiNumber(buyer.priceTon)} บาท/ตัน</strong></article>`).join("")
       : buyers.length ? buyers.map((buyer) => {
       const verifiedDate = Number.isInteger(buyer.verifiedDaysAgo) ? thaiDate(LOGIC.addDays(today(), -buyer.verifiedDaysAgo)) : "—";
@@ -353,28 +531,43 @@
     }).join("") : `<p class="proto-empty">ยังไม่มีข้อมูลจุดรับซื้อสำหรับสินค้านี้</p>`;
     const buyerTitle = realMarkets ? "จุดรับซื้อ · ราคารายวัน สศก." : "จุดรับซื้อใกล้แปลง";
     return `<div class="proto-pane"><div class="proto-segmented" role="group" aria-label="มุมมองตลาด"><button data-proto-action="market-price" aria-pressed="${marketMode === "price"}">ราคา</button><button data-proto-action="market-calc" aria-pressed="${marketMode === "profit"}">คำนวณกำไร</button></div>
-      ${marketMode === "price" ? `<section class="proto-section proto-price-card"><div class="proto-price-eyebrow">${esc(priceData.label)} · ${esc(priceData.moisture)}</div><div class="proto-price-line"><strong>${thaiNumber(latestValue)}</strong><span>${esc(priceData.unit)}</span><span class="proto-price-delta proto-delta-${delta.dir}">${deltaText}</span></div><p class="proto-price-caption">${priceCaption}</p><label class="proto-field">สินค้า<select data-proto-input="market-commodity">${commodityKeys.map((key) => `<option value="${key}" ${key === marketCommodity ? "selected" : ""}>${esc(DATA.prices[key].label)}</option>`).join("")}</select></label><p class="proto-chart-selected" aria-live="polite">ราคาเฉลี่ยเดือน ${selectedMonth} · ${thaiNumber(selectedValue)} บาท/ตัน</p><div class="proto-chart" aria-label="ราคาเฉลี่ย ${values.length} เดือน">${chart}</div><p class="proto-hint">แตะหรือเลือกแท่งเพื่ออ่านราคา</p></section>
-      <section class="proto-section"><h2 class="proto-section-title">${buyerTitle}</h2><div class="proto-rows">${buyerRows}</div></section><section class="proto-section"><button class="proto-profit-summary" data-proto-action="market-calc"><span class="proto-row-icon">${icon("chart")}</span><span class="proto-row-text"><strong>${cycle.status === "harvested" ? "ประมาณการก่อนขาย (ไม่ใช่ผลจริง)" : "ประมาณกำไรรอบนี้"}</strong><small>ประมาณ ${thaiNumber(outputs.netProfit)} บาท · ราคาคุ้มทุน ${thaiNumber(outputs.breakEven)} บาท/ตัน</small></span><span class="proto-row-chevron">${icon("chevron-down")}</span></button></section>${title}${renderFooter(freshness, { fresh: true, stale: state.degraded })}` : `${renderProfitForm(estimate)}${renderFooter(freshness, { fresh: true, stale: state.degraded })}`}</div>`;
+      ${marketMode === "price" ? `<section class="proto-section proto-price-card"><div class="proto-price-eyebrow">${esc(priceData.label)} · ${esc(priceData.moisture)}</div><div class="proto-price-line"><strong>${thaiNumber(latestValue)}</strong><span>${esc(priceData.unit)}</span><span class="proto-price-delta proto-delta-${delta.dir}">${deltaText}</span></div><p class="proto-price-caption">${priceCaption}</p><label class="proto-field">สินค้า<select data-proto-input="market-commodity">${commodityKeys.map((key) => `<option value="${key}" ${key === commodity ? "selected" : ""}>${esc(DATA.prices[key].label)}</option>`).join("")}</select></label><p class="proto-chart-selected" aria-live="polite">ราคาเฉลี่ยเดือน ${selectedMonth} · ${thaiNumber(selectedValue)} บาท/ตัน</p><div class="proto-chart" aria-label="ราคาเฉลี่ย ${values.length} เดือน">${chart}</div><p class="proto-hint">แตะหรือเลือกแท่งเพื่ออ่านราคา</p></section>
+      <section class="proto-section"><h2 class="proto-section-title">${buyerTitle}</h2><div class="proto-rows">${buyerRows}</div></section>${outputs ? `<section class="proto-section"><button class="proto-profit-summary" data-proto-action="market-calc"><span class="proto-row-icon">${icon("chart")}</span><span class="proto-row-text"><strong>${cycle.status === "harvested" ? "ประมาณการก่อนขาย (ไม่ใช่ผลจริง)" : "ประมาณกำไรรอบนี้"}</strong><small>ประมาณ ${thaiNumber(outputs.netProfit)} บาท · ราคาคุ้มทุน ${thaiNumber(outputs.breakEven)} บาท/ตัน</small></span><span class="proto-row-chevron">${icon("chevron-down")}</span></button></section>` : ""}${title}${renderFooter(freshness, { fresh: true, stale: state.degraded })}` : `${gate() || profitWaiting() || (estimate ? renderProfitForm(view, estimate) : `<section class="proto-section"><h2 class="proto-section-title">${esc(view.source.name)}</h2>${parcelPicker(view.source)}<p class="proto-copy">ยังวางแผนพืชนี้ไม่ได้ (${esc(view.source.cropLabel)})</p></section>`)}${renderFooter(freshness, { fresh: true, stale: state.degraded })}`}</div>`;
   }
 
-  function renderProfitForm(estimate) {
+  // Default numbers must never stand in for saved ones that have not arrived.
+  function profitWaiting() {
+    const status = STORE.getStatus();
+    const text = ["idle", "loading"].includes(status) ? "กำลังโหลดตัวเลขที่บันทึกไว้…" : status === "failed" ? "ยังโหลดตัวเลขที่บันทึกไว้ไม่ได้" : "";
+    return text ? `<section class="proto-section"><p class="proto-copy">${text}</p></section>` : "";
+  }
+
+  function parcelPicker(parcel) {
+    return `<label class="proto-field">เลือกแปลงคำนวณ<select name="marketParcel" data-proto-input="market-parcel">${allParcels().map((item) => `<option value="${esc(item.id)}" ${item.id === parcel.id ? "selected" : ""}>${esc(item.name)} · ${esc(item.areaText)}</option>`).join("")}</select></label>`;
+  }
+
+  // Says where the suggested price comes from, until the farmer types another one.
+  function priceBasis(view, estimate) {
+    if (Number(estimate.priceBahtPerTon) !== Number(defaultEstimate(view).priceBahtPerTon)) return "";
+    const label = DATA.prices[view.parcel.commodityId]?.label || "";
+    const text = isReal(livePrices(view.parcel.commodityId)) ? `ราคาตั้งต้น: ${label} เฉลี่ยทั้งประเทศ สศก.` : `ราคาตัวอย่างของ${label} ไม่ใช่ราคาจริง ใส่ราคาที่จุดรับซื้อให้จริงก่อนดูกำไร`;
+    return `<p class="proto-hint" data-proto-price-basis>${text}</p>`;
+  }
+
+  function renderProfitForm(view, estimate) {
     const outputs = LOGIC.computeProfit(estimate);
     const output = (name, label, value, decimals = 0) => `<div class="proto-output-pair"><dt>${label}</dt><dd data-proto-out="${name}" class="${value < 0 ? "proto-danger-text" : ""}">${value == null ? "—" : `${thaiNumber(value, decimals)} ${outputUnits[name]}`}${value < 0 ? " · ขาดทุน" : ""}</dd></div>`;
     const scenario = (label, value) => `<li class="proto-scenario-row"><span>${label}</span><strong class="${value < 0 ? "proto-danger-text" : ""}">${thaiNumber(value)} บาท${value < 0 ? " · ขาดทุน" : ""}</strong></li>`;
-    const parcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
-    const picker = `<label class="proto-field">เลือกแปลงคำนวณ<select name="marketParcel" data-proto-input="market-parcel">${allParcels().map((item) => `<option value="${esc(item.id)}" ${item.id === parcel.id ? "selected" : ""}>${esc(item.name)} · ${esc(item.areaText)}</option>`).join("")}</select></label>`;
-    const selectedCrop = marketCropByParcel[parcel.id] || cropFor(parcel);
-    const cropField = `<label class="proto-field">ชนิดพืช<select name="marketCrop" data-proto-input="market-crop"><option value="rice" ${selectedCrop === "rice" ? "selected" : ""}>ข้าว</option><option value="maize" ${selectedCrop === "maize" ? "selected" : ""}>ข้าวโพด</option></select></label>`;
-    return `<section class="proto-section"><h2 class="proto-section-title">ผลผลิตและราคา</h2>${picker}<div class="proto-form-grid proto-profit-fields"><label class="proto-field">พื้นที่ (ไร่)<input type="number" min="0" step="0.01" name="areaRai" value="${esc(estimate.areaRai)}"></label><label class="proto-field">ผลผลิตคาดหมาย (กก./ไร่)<input type="number" min="0" step="1" name="yieldKgPerRai" value="${esc(estimate.yieldKgPerRai)}"></label><label class="proto-field">ราคาขาย (บาท/ตัน)<input type="number" min="0" step="1" name="priceBahtPerTon" value="${esc(estimate.priceBahtPerTon)}"></label>${cropField}</div><p class="proto-hint">แก้ตัวเลขเพื่อดูผลทันที</p></section>
+    const picker = parcelPicker(view.source);
+    return `<section class="proto-section"><h2 class="proto-section-title">ผลผลิตและราคา</h2>${picker}<div class="proto-form-grid proto-profit-fields"><label class="proto-field">พื้นที่ (ไร่)<input type="number" min="0" step="0.01" name="areaRai" value="${esc(estimate.areaRai)}"></label><label class="proto-field">ผลผลิตคาดหมาย (กก./ไร่)<input type="number" min="0" step="1" name="yieldKgPerRai" value="${esc(estimate.yieldKgPerRai)}"></label><label class="proto-field">ราคาขาย (บาท/ตัน)<input type="number" min="0" step="1" name="priceBahtPerTon" value="${esc(estimate.priceBahtPerTon)}"></label></div>${priceBasis(view, estimate)}<p class="proto-hint">แก้ตัวเลขเพื่อดูผลทันที</p><div class="proto-profit-status" data-proto-profit-status role="status">${profitStatusHtml(view)}</div></section>
       <section class="proto-section"><h2 class="proto-section-title"><span>ต้นทุน</span><span class="proto-section-meta">บาท รวมทั้งแปลง</span></h2><div class="proto-profit-form"><div class="proto-cost-grid">${Object.entries(costNames).map(([key, label]) => `<label class="proto-field"><span class="proto-cost-label"><span>${label} (บาท)</span>${key === "householdLabor" ? `<span class="proto-inline-tag">ไม่ใช่เงินสด</span>` : ""}</span><input type="number" min="0" step="1" name="cost-${key}" value="${esc(estimate.costs?.[key] ?? 0)}"></label>`).join("")}</div></div></section>
       <section class="proto-section"><h2 class="proto-section-title">ผลลัพธ์</h2><div class="proto-profit-net"><span>กำไรสุทธิ</span><strong class="${outputs.netProfit < 0 ? "proto-danger-text" : ""}"><span data-proto-out="netProfit">${thaiNumber(outputs.netProfit)}${outputs.netProfit < 0 ? " · ขาดทุน" : ""}</span> บาท</strong></div><dl class="proto-output-list">${output("tons", "ผลผลิตรวม", outputs.tons, 2)}${output("revenue", "รายรับ", outputs.revenue)}${output("cashCost", "ต้นทุนเงินสด", outputs.cashCost)}${output("totalCost", "ต้นทุนรวม", outputs.totalCost)}${output("cashProfit", "กำไรเงินสด", outputs.cashProfit)}${output("netPerRai", "กำไรต่อไร่", outputs.netPerRai)}${output("breakEven", "ราคาคุ้มทุน", outputs.breakEven)}</dl><ul class="proto-scenario-list">${scenario("ราคาลด 10%", outputs.scenarios.priceDown10)}${scenario("ผลผลิตลด 15%", outputs.scenarios.yieldDown15)}${scenario("ทั้งสองอย่าง", outputs.scenarios.both)}</ul></section>`;
   }
 
   function refreshProfitOutputs() {
-    const parcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
-    const cycle = currentCycle(parcel);
-    if (!cycle.estimate) return;
-    const result = LOGIC.computeProfit(cycle.estimate);
+    const view = marketView();
+    if (!view?.supported) return;
+    const result = LOGIC.computeProfit(estimateFor(view));
     const values = { tons: result.tons, revenue: result.revenue, cashCost: result.cashCost, totalCost: result.totalCost, cashProfit: result.cashProfit, netProfit: result.netProfit, netPerRai: result.netPerRai, breakEven: result.breakEven };
     for (const [key, value] of Object.entries(values)) {
       const node = app.querySelector(`[data-proto-out="${key}"]`);
@@ -395,19 +588,12 @@
     if (selected) selected.textContent = `ราคาเฉลี่ยเดือน ${button.dataset.chartMonth} · ${thaiNumber(button.dataset.chartValue)} บาท/ตัน`;
   }
 
-  function renderAi() {
-    const parcel = currentParcel();
-    const cycle = currentCycle();
-    const crop = cropFor(parcel, cycle);
-    const variety = varietyFor(cycle.plan?.variety || parcel.varietyId);
-    const plantingDate = cycle.plantedDate || cycle.plan?.[cycle.plan.selected || "A"] || state.defaultPlan.A;
-    const stages = LOGIC.computeStages(cycle.plan?.variety || parcel.varietyId, plantingDate, DATA);
-    const stageIndex = LOGIC.currentStage(cycle.status, stages, cycle.plantedDate || plantingDate, today());
-    const stageLabel = ["วางแผน", "ปลูก", crop === "maize" ? "เจริญเติบโต" : "แตกกอ", crop === "maize" ? "ออกไหม" : "ออกดอก", "เก็บเกี่ยว"][stageIndex];
-    const contextConfirmed = Boolean(cycle.aiContextConfirmed);
-    const water = waterFor(parcel);
-    const waterStatus = !water.confirmed ? "รอยืนยัน" : water.access === "yes" ? "ยืนยันว่าเข้าถึงน้ำเสริมได้" : water.access === "no" ? "ยืนยันว่าไม่มีน้ำเสริม" : "ยังไม่แน่ใจ";
-    const context = `${cropName(crop)} · ${variety.name} · ${cycle.plantedDate ? `ปลูก ${thaiDate(cycle.plantedDate)}` : cycle.plan ? `แผน ${thaiDate(cycle.plan[cycle.plan.selected || "A"])}` : "ยังไม่มีแผนปลูก"} · ระยะ ${stageLabel} · น้ำ ${waterStatus}`;
+  function renderAi(view) {
+    const blocked = gate();
+    if (blocked) return `<div class="proto-pane">${blocked}</div>`;
+    const contextConfirmed = aiConfirmed.has(view.source.id);
+    const context = view.supported ? `${cropName(view.crop)} · ${view.varietyLabel} · ${plantingText(view)} · ระยะ ${stageText(view)} · น้ำ ${waterText(view)}`
+      : `${view.source.cropLabel} · ยังวางแผนพืชนี้ไม่ได้`;
     const chat = chatMessages.map((message, index) => `<div class="proto-message ${message.user ? "proto-is-user" : ""}">${esc(message.text)}${message.sources ? `<div class="proto-source-list">${message.sources.map((source) => `<span class="proto-source-chip">${esc(source)}</span>`).join("")}</div>` : ""}${message.confidence ? `<p class="proto-small">${esc(message.confidence)}</p>` : ""}</div>${!message.user && index === chatMessages.length - 1 ? `<button class="proto-forward-button" data-proto-action="forward-officer">${icon("send")} ส่งต่อเจ้าหน้าที่</button>` : ""}`).join("");
     return `<div class="proto-pane proto-ai-pane"><section class="proto-section"><h2 class="proto-section-title">บริบทสำหรับคำตอบ</h2><p class="proto-copy">AI จะใช้ข้อมูลนี้ตอบ: ${esc(context)}</p><div class="proto-wrap"><button class="proto-button proto-button-primary proto-pill-button" data-proto-action="ai-confirm">ถูกต้อง</button><button class="proto-button proto-button-neutral proto-pill-button" data-proto-action="switch-parcel">เปลี่ยนแปลง</button>${contextConfirmed ? `<span class="proto-status-pill proto-tag-ok">ยืนยันแล้ว</span>` : ""}</div><p class="proto-hint">คำตอบทั้งหมดเป็นสคริปต์ตัวอย่าง ไม่ได้ส่งข้อมูลออกจากเครื่อง</p><p class="proto-hint">FarmerAI ตัวจริงอยู่ในเมนู LINE ด้วย</p></section>
       <section class="proto-section"><h2 class="proto-section-title">คำถามตัวอย่าง</h2><div class="proto-question-list">${DATA.aiScripts.questions.map((question) => `<button class="proto-question-chip" data-proto-question="${esc(question)}" ${contextConfirmed ? "" : "disabled"}>${esc(question)}</button>`).join("")}</div></section>
@@ -415,9 +601,28 @@
       <div class="proto-composer"><label class="proto-photo-control" aria-label="ถ่ายหรือเลือกภาพอาการพืช">${icon("camera")}<input class="proto-photo-input" type="file" accept="image/*" aria-label="ถ่ายหรือเลือกภาพอาการพืช"></label><input class="proto-ai-input" aria-label="พิมพ์คำถาม" placeholder="พิมพ์คำถาม" ${contextConfirmed ? "" : "disabled"}><button class="proto-send-button" data-proto-action="ai-send" aria-label="ส่ง" ${contextConfirmed ? "" : "disabled"}>${icon("send")}</button></div></div>`;
   }
 
+  function plantingText(view) {
+    if (view.unanswered) return "ยังไม่ได้ตอบว่าปลูกหรือยัง";
+    const start = cycleStart(view.cycle);
+    return view.cycle.plantedDate ? `ปลูก ${thaiDate(view.cycle.plantedDate)}` : start ? `แผน ${thaiDate(start)}` : "ยังไม่มีแผนปลูก";
+  }
+
+  function stageText(view) {
+    if (view.unanswered || !view.varietyId || (view.cycle.plantedDate && LOGIC.computeStages(view.varietyId, view.cycle.plantedDate, DATA).tooLate)) return "ยังไม่ทราบ";
+    const start = cycleStart(view.cycle) || defaultPlan().A;
+    const stages = LOGIC.computeStages(view.varietyId, start, DATA);
+    const maize = view.crop === "maize";
+    return ["วางแผน", "ปลูก", maize ? "เจริญเติบโต" : "แตกกอ", maize ? "ออกไหม" : "ออกดอก", "เก็บเกี่ยว"][LOGIC.currentStage(view.cycle.status, stages, start, today())];
+  }
+
+  function waterText(view) {
+    const { confirmed, access } = view.water;
+    return !confirmed ? "รอยืนยัน" : access === "yes" ? "ยืนยันว่าเข้าถึงน้ำเสริมได้" : access === "no" ? "ยืนยันว่าไม่มีน้ำเสริม" : "ยังไม่แน่ใจ";
+  }
+
   function showToast(message) {
     toastNode.textContent = message;
-    const composer = ["ai", "ask"].includes(state.tab) ? app.querySelector(".proto-composer") : null;
+    const composer = route.tab === "ask" ? app.querySelector(".proto-composer") : null;
     toastNode.style.bottom = composer ? `${Math.round(window.innerHeight - composer.getBoundingClientRect().top + 8)}px` : "";
     toastNode.hidden = false;
     clearTimeout(toastTimer);
@@ -434,33 +639,31 @@
     if (focusable) requestAnimationFrame(() => focusable.focus());
   }
 
-  let closeGuard = null;
-  function setCloseGuard(fn) { closeGuard = typeof fn === "function" ? fn : null; }
-
   function closeOverlay() {
-    closeGuard = null;
     if (photoUrl && activeSheet === "photo") clearPhotoPreview();
     overlay.hidden = true;
     overlay.replaceChildren();
     activeSheet = null;
     app.inert = false;
     setTabBarHidden(false);
-    if (liveRenderDeferred) { liveRenderDeferred = false; requestAnimationFrame(render); }
+    if (liveRenderDeferred) { liveRenderDeferred = false; requestAnimationFrame(scheduleRender); }
   }
 
   function openSwitchSheet() {
+    const selectedId = currentParcel()?.id;
     const body = allParcels().map((parcel) => {
-      const cycle = currentCycle(parcel);
-      const selected = state.selectedParcelId === parcel.id;
-      const statusClass = cycle.status === "harvested" ? "proto-tag-ok" : "proto-tag-pending";
-      return `<button class="proto-parcel-choice" data-proto-parcel="${esc(parcel.id)}" ${selected ? 'aria-current="true"' : ""}><span class="proto-row-icon">${icon("parcels")}</span><span class="proto-parcel-copy"><strong>${esc(parcel.name)}</strong><small>${esc(cropName(cropFor(parcel, cycle)))} · ${esc(varietyFor(cycle.plan?.variety || parcel.varietyId).name)} · ${esc(parcel.areaText)}</small></span><span class="proto-status-pill ${statusClass}">${esc(statusText(cycle.status))}</span><span class="proto-selected-check">${selected ? icon("confirm") : ""}</span></button>`;
+      const view = viewFor(parcel);
+      const selected = selectedId === parcel.id;
+      const statusClass = view.cycle.status === "harvested" ? "proto-tag-ok" : "proto-tag-pending";
+      const detail = [view.supported ? cropName(view.crop) : parcel.cropLabel, view.supported ? view.varietyLabel : "", parcel.areaText].filter(Boolean).join(" · ");
+      return `<button class="proto-parcel-choice" data-proto-parcel="${esc(parcel.id)}" ${selected ? 'aria-current="true"' : ""}><span class="proto-row-icon">${icon("parcels")}</span><span class="proto-parcel-copy"><strong>${esc(parcel.name)}</strong><small>${esc(detail)}</small></span><span class="proto-status-pill ${statusClass}">${esc(statusText(view))}</span><span class="proto-selected-check">${selected ? icon("confirm") : ""}</span></button>`;
     }).join("");
     openOverlay("เลือกแปลง", body);
   }
 
   function openMenu() {
     const body = `<div class="proto-menu-list">
-      <button class="proto-menu-item" data-proto-action="account"><span class="proto-row-icon">${icon("account")}</span><span class="proto-menu-copy"><strong>บัญชี</strong><small>ข้อมูลสาธิต</small></span></button>
+      <button class="proto-menu-item" data-proto-action="account"><span class="proto-row-icon">${icon("account")}</span><span class="proto-menu-copy"><strong>บัญชี</strong></span></button>
       <button class="proto-menu-item" data-proto-action="alert-settings"><span class="proto-row-icon">${icon("settings")}</span><span class="proto-menu-copy"><strong>ตั้งค่าการแจ้งเตือน</strong></span></button>
       <button class="proto-menu-item" data-proto-action="survey"><span class="proto-row-icon">${icon("survey")}</span><span class="proto-menu-copy"><strong>แบบประเมิน</strong></span></button>
       <div class="proto-menu-divider" role="separator"></div>
@@ -468,7 +671,6 @@
       <button class="proto-menu-item" data-proto-action="live-refresh"><span class="proto-row-icon">${icon("redo")}</span><span class="proto-menu-copy"><strong>โหลดข้อมูลจริงใหม่</strong><small>ล้างข้อมูลพยากรณ์ ฝนย้อนหลัง และราคา</small></span></button>
       <button class="proto-menu-item" data-proto-action="live-sources"><span class="proto-row-icon">${icon("layers")}</span><span class="proto-menu-copy"><strong>แหล่งข้อมูล</strong><small>${anyRealData() ? "มีข้อมูลจริงบางส่วน" : "ตอนนี้ใช้ข้อมูลสาธิต"}</small></span></button>
       <button class="proto-menu-item" data-proto-action="degraded" aria-pressed="${state.degraded}"><span class="proto-row-icon proto-is-warn">${icon("warn")}</span><span class="proto-menu-copy"><strong>จำลองบริการขัดข้อง</strong></span><span class="proto-switch-state">${state.degraded ? "เปิด" : "ปิด"}</span><span class="proto-switch-track" aria-hidden="true"></span></button>
-      <button class="proto-menu-item proto-menu-danger" data-proto-action="reset"><span class="proto-row-icon">${icon("undo")}</span><span class="proto-menu-copy"><strong>เริ่มข้อมูลสาธิตใหม่</strong></span></button>
       <button class="proto-menu-item" data-proto-action="about"><span class="proto-row-icon">${icon("info")}</span><span class="proto-menu-copy"><strong>เกี่ยวกับต้นแบบนี้</strong></span></button>
     </div>`;
     openOverlay("เมนู", body);
@@ -501,42 +703,56 @@
 
   function addressFields(address, list) {
     if (!list) {
-      const text = [address.tambon, address.amphoe].filter(Boolean).join(" ");
-      return `<label class="proto-field">ตำบล อำเภอ<input name="accountAreaText" value="${esc(text)}" placeholder="เช่น ต.บ้านถ้ำ อ.ดอกคำใต้"></label>`;
+      return `<label class="proto-field">อำเภอ<input name="accountAmphoe" value="${esc(address.amphoe)}" maxlength="120"></label>
+        <label class="proto-field">ตำบล<input name="accountTambon" value="${esc(address.tambon)}" maxlength="120"></label>`;
     }
-    const amphoeOptions = Object.keys(list).map((name) => `<option value="${esc(name)}" ${name === address.amphoe ? "selected" : ""}>${esc(name)}</option>`).join("");
-    const tambons = list[address.amphoe] || [];
-    const tambonOptions = tambons.map((name) => `<option value="${esc(name)}" ${name === address.tambon ? "selected" : ""}>${esc(name)}</option>`).join("");
-    return `<label class="proto-field">อำเภอ<select name="accountAmphoe" data-proto-input="account-amphoe"><option value="">— เลือกอำเภอ —</option>${amphoeOptions}</select></label>
-      <label class="proto-field">ตำบล<select name="accountTambon" ${address.amphoe ? "" : "disabled"}><option value="">${address.amphoe ? "— เลือกตำบล —" : "เลือกอำเภอก่อน"}</option>${tambonOptions}</select></label>`;
+    // A saved name that is not in the list (typed by an officer) stays selectable, so saving never drops it.
+    const options = (names, current) => (current && !names.includes(current) ? [current, ...names] : names)
+      .map((name) => `<option value="${esc(name)}" ${name === current ? "selected" : ""}>${esc(name)}</option>`).join("");
+    return `<label class="proto-field">อำเภอ<select name="accountAmphoe" data-proto-input="account-amphoe"><option value="">— เลือกอำเภอ —</option>${options(Object.keys(list), address.amphoe)}</select></label>
+      <label class="proto-field">ตำบล<select name="accountTambon" ${address.amphoe ? "" : "disabled"}><option value="">${address.amphoe ? "— เลือกตำบล —" : "เลือกอำเภอก่อน"}</option>${options(list[address.amphoe] || [], address.tambon)}</select></label>`;
+  }
+
+  function accountContact() {
+    const { contact } = STORE.getExtras();
+    return { phone: contact.phone || "", moo: contact.moo ?? "", village: contact.village || "", amphoe: contact.district || "", tambon: contact.subdistrict || "" };
   }
 
   function accountBody(profile, list) {
-    const address = profile.address || {};
-    return `<form class="proto-account-form" data-proto-account-form novalidate>
-      <div class="proto-detail-pair proto-account-line"><span>ชื่อใน LINE</span><strong>${esc(profile.lineName || "")}</strong></div>
-      <div class="proto-account-names">
-        <label class="proto-field">ชื่อ *<input name="accountFirstName" value="${esc(profile.firstName || "")}" autocomplete="given-name" required></label>
-        <label class="proto-field">นามสกุล *<input name="accountLastName" value="${esc(profile.lastName || "")}" autocomplete="family-name" required></label>
-      </div>
-      <label class="proto-field">โทรศัพท์<input name="accountPhone" type="tel" inputmode="tel" value="${esc(profile.phone || "")}" autocomplete="tel"></label>
+    const contact = accountContact();
+    const contactFields = STORE.getStatus() === "ready" ? `<label class="proto-field">โทรศัพท์<input name="accountPhone" type="tel" inputmode="tel" value="${esc(contact.phone)}" autocomplete="tel" maxlength="20"></label>
       <fieldset class="proto-account-address"><legend>ที่อยู่ (ไม่บังคับ)</legend>
         <label class="proto-field">จังหวัด<input name="accountProvince" value="พะเยา" readonly aria-readonly="true" tabindex="-1" class="proto-field-fixed"></label>
-        <div class="proto-account-area" data-proto-account-area>${addressFields(address, list)}</div>
-        <label class="proto-field">บ้านเลขที่ หมู่<input name="accountAddressLine" value="${esc(address.line || "")}" placeholder="เช่น 12 หมู่ 3"></label>
-      </fieldset>
+        <div class="proto-account-area" data-proto-account-area>${addressFields(contact, list)}</div>
+        <label class="proto-field">หมู่บ้าน<input name="accountVillage" value="${esc(contact.village)}" maxlength="120"></label>
+        <label class="proto-field">หมู่ที่<input name="accountMoo" type="number" inputmode="numeric" min="1" max="99" step="1" value="${esc(contact.moo)}"></label>
+      </fieldset>` : `<p class="proto-hint">ตอนนี้ยังแก้เบอร์โทรและที่อยู่ไม่ได้</p>`;
+    return `<form class="proto-account-form" data-proto-account-form novalidate>
+      <div class="proto-account-names">
+        <label class="proto-field">ชื่อ *<input name="accountFirstName" value="${esc(profile.firstName || "")}" autocomplete="given-name" maxlength="120" required></label>
+        <label class="proto-field">นามสกุล *<input name="accountLastName" value="${esc(profile.lastName || "")}" autocomplete="family-name" maxlength="120" required></label>
+      </div>
+      ${contactFields}
       <p class="proto-form-error" data-proto-account-error hidden></p>
-      <p class="proto-hint">ข้อมูลสาธิต · ไม่ได้เชื่อมบัญชีจริง</p>
     </form>`;
   }
 
-  function openAccountSheet() {
-    const profile = state.profile || {};
-    openOverlay("บัญชี", accountBody(profile, tambonList), { footer: `<button class="proto-button proto-button-primary proto-primary-cta" data-proto-action="account-save">บันทึก</button>` });
-    if (!tambonList) loadTambonList().then((list) => {
-      const area = overlay.querySelector("[data-proto-account-area]");
-      if (list && area) area.innerHTML = addressFields(profile.address || {}, list);
-    });
+  async function openAccountSheet() {
+    if (session.login !== "signed-in") return showToast("เข้าสู่ระบบผ่าน LINE ก่อน");
+    openOverlay("บัญชี", `<p class="proto-copy" data-proto-account-loading>กำลังโหลด…</p>`);
+    const userId = session.userId;
+    const loading = overlay.querySelector("[data-proto-account-loading]");
+    let list = null;
+    try {
+      const [{ profile }, names] = await Promise.all([window.MapApi.getUserProfile(), loadTambonList()]);
+      if (userId !== session.userId || !loading.isConnected) return;
+      accountProfile = profile;
+      list = names;
+    } catch {
+      if (loading.isConnected) loading.textContent = "โหลดข้อมูลบัญชีไม่สำเร็จ ปิดแล้วลองอีกครั้ง";
+      return;
+    }
+    openOverlay("บัญชี", accountBody(accountProfile, list), { footer: `<button class="proto-button proto-button-primary proto-primary-cta" data-proto-action="account-save">บันทึก</button>` });
   }
 
   function onAccountAmphoeChange(select) {
@@ -546,58 +762,89 @@
     area.querySelector('[name="accountTambon"]:not([disabled])')?.focus();
   }
 
-  function saveAccountForm() {
+  async function saveAccountForm(button) {
     const form = overlay.querySelector("[data-proto-account-form]");
     if (!form) return;
     const value = (name) => String(form.querySelector(`[name="${name}"]`)?.value || "").trim();
+    const error = form.querySelector("[data-proto-account-error]");
+    const refuse = (message, name) => {
+      error.textContent = message;
+      error.hidden = false;
+      form.querySelector(`[name="${name}"]`)?.focus();
+    };
+    error.hidden = true;
     const firstName = value("accountFirstName");
     const lastName = value("accountLastName");
-    const error = form.querySelector("[data-proto-account-error]");
-    if (!firstName || !lastName) {
-      error.textContent = "กรุณากรอกชื่อและนามสกุล";
-      error.hidden = false;
-      form.querySelector(firstName ? '[name="accountLastName"]' : '[name="accountFirstName"]')?.focus();
-      return;
+    if (!firstName || !lastName) return refuse("กรุณากรอกชื่อและนามสกุล", firstName ? "accountLastName" : "accountFirstName");
+    const hasContact = Boolean(form.querySelector('[name="accountPhone"]'));
+    const phone = value("accountPhone").replace(/[\s-]/g, "");
+    const moo = value("accountMoo");
+    if (phone && !/^0\d{8,9}$/.test(phone)) return refuse("เบอร์โทรต้องขึ้นต้นด้วย 0 และมี 9–10 หลัก", "accountPhone");
+    if (moo && !/^[1-9]\d?$/.test(moo)) return refuse("หมู่ที่ต้องเป็นเลข 1–99", "accountMoo");
+    const contact = { phone: phone || null, moo: moo ? Number(moo) : null, village: value("accountVillage") || null, district: value("accountAmphoe") || null, subdistrict: value("accountTambon") || null };
+    let renamed = false;
+    const saved = await runSave(button, async () => {
+      if (hasContact) await STORE.saveContact(contact);
+      if (firstName !== accountProfile.firstName || lastName !== accountProfile.lastName) {
+        accountProfile = (await window.MapApi.saveUserProfile({ firstName, lastName })).profile;
+        renamed = true;
+      }
+    }, "บันทึกบัญชีแล้ว");
+    // The main app's own forms prefill the owner's name from this profile.
+    if (saved && renamed) { window.MapUserProfile.reset(); await window.MapUserProfile.ensure(); }
+  }
+
+  async function saveSetting(target) {
+    const next = settings();
+    const name = target.name.replace("setting-", "");
+    if (name === "quiet") next.quietHours = target.checked;
+    else if (name === "channel") next.channel = target.value;
+    else next.alerts[name] = target.checked;
+    const inputs = Array.from(overlay.querySelectorAll('[name^="setting-"]'));
+    inputs.forEach((input) => { input.disabled = true; });
+    const saved = await runSave(null, () => STORE.saveSettings(next), "บันทึกแล้ว");
+    if (!saved) {
+      if (target.type === "checkbox") target.checked = !target.checked;
+      else target.value = settings().channel;
     }
-    const areaText = value("accountAreaText");
-    const address = form.querySelector('[name="accountAmphoe"]')
-      ? { line: value("accountAddressLine"), amphoe: value("accountAmphoe"), tambon: value("accountTambon") }
-      : { line: value("accountAddressLine"), amphoe: "", tambon: areaText };
-    state.profile = { ...state.profile, firstName, lastName, phone: value("accountPhone"), address };
-    save();
-    closeOverlay();
-    showToast("บันทึกบัญชีแล้ว (เก็บในเครื่องนี้)");
+    inputs.forEach((input) => { input.disabled = false; });
+    if (target.isConnected) target.focus();
   }
 
   function openAlertSettings() {
+    if (session.login !== "signed-in") return showToast("เข้าสู่ระบบผ่าน LINE ก่อน");
+    const current = settings();
     const rows = [
       ["A1", "น้ำอาจไม่พอช่วงออกดอก"], ["A2", "ฝนน้อยกว่าปกติ 7 วันข้างหน้า"], ["A3", "ใกล้เก็บเกี่ยว"], ["A4", "เตือนงานในแปลง"], ["forecast", "พยากรณ์ฝน"],
-    ].map(([id, label]) => `<label class="proto-setting-row"><span>${esc(label)}</span><input type="checkbox" name="setting-${id}" ${state.settings.alerts[id] !== false ? "checked" : ""}></label>`).join("");
-    const body = `<div class="proto-settings-form">${rows}<label class="proto-setting-row"><span>ไม่เตือนช่วง 21:00–06:00</span><input type="checkbox" name="setting-quiet" ${state.settings.quietHours ? "checked" : ""}></label><label class="proto-field">ช่องทาง<select name="setting-channel"><option value="line" ${state.settings.channel === "line" ? "selected" : ""}>LINE</option><option value="app" ${state.settings.channel === "app" ? "selected" : ""}>ในแอปเท่านั้น</option></select></label><p class="proto-hint">การแจ้งเตือนในหน้านี้เป็นข้อมูลสาธิต</p></div>`;
+    ].map(([id, label]) => `<label class="proto-setting-row"><span>${esc(label)}</span><input type="checkbox" name="setting-${id}" ${current.alerts[id] !== false ? "checked" : ""}></label>`).join("");
+    const body = `<div class="proto-settings-form">${rows}<label class="proto-setting-row"><span>ไม่เตือนช่วง 21:00–06:00</span><input type="checkbox" name="setting-quiet" ${current.quietHours ? "checked" : ""}></label><label class="proto-field">ช่องทาง<select name="setting-channel"><option value="line" ${current.channel === "line" ? "selected" : ""}>LINE</option><option value="app" ${current.channel === "app" ? "selected" : ""}>ในแอปเท่านั้น</option></select></label><p class="proto-hint">ตอนนี้คำเตือนขึ้นในหน้านี้เท่านั้น ยังไม่ส่งไปที่ LINE</p></div>`;
     openOverlay("ตั้งค่าการแจ้งเตือน", body);
   }
 
   function renderSurvey() {
     const items = DATA.survey.items;
     const ratings = items.filter((item) => item.type === "rating");
-    const summary = PARCELS.surveySummary(state.survey.answers, items);
-    if (surveySummaryOpen) return `<div class="proto-survey-summary"><p class="proto-eyebrow">สรุปแบบประเมิน</p><p class="proto-survey-stat">ตอบแล้ว ${summary.answered} ข้อ</p><p class="proto-copy">ยังไม่ได้ใช้ ${summary.na} ข้อ</p><p class="proto-copy">คะแนนเฉลี่ย ${summary.average == null ? "—" : `${thaiNumber(summary.average, 1)} จาก 5`}</p><label class="proto-field">${esc(items.find((item) => item.type === "text")?.prompt || "ความเห็นเพิ่มเติม")} <span class="proto-muted">(ไม่บังคับ)</span><textarea name="survey-note" rows="3">${esc(state.survey.answers[items.find((item) => item.type === "text")?.id] || "")}</textarea></label><button class="proto-button proto-button-primary proto-primary-cta" data-proto-action="survey-submit">ส่งแบบประเมิน</button></div>`;
+    const summary = PARCELS.surveySummary(surveyAnswers, items);
+    if (surveySummaryOpen) return `<div class="proto-survey-summary"><p class="proto-eyebrow">สรุปแบบประเมิน</p><p class="proto-survey-stat">ตอบแล้ว ${summary.answered} ข้อ</p><p class="proto-copy">ยังไม่ได้ใช้ ${summary.na} ข้อ</p><p class="proto-copy">คะแนนเฉลี่ย ${summary.average == null ? "—" : `${thaiNumber(summary.average, 1)} จาก 5`}</p><label class="proto-field">${esc(items.find((item) => item.type === "text")?.prompt || "ความเห็นเพิ่มเติม")} <span class="proto-muted">(ไม่บังคับ)</span><textarea name="survey-note" rows="3">${esc(surveyAnswers[items.find((item) => item.type === "text")?.id] || "")}</textarea></label><button class="proto-button proto-button-primary proto-primary-cta" data-proto-action="survey-submit">ส่งแบบประเมิน</button></div>`;
     const item = ratings[Math.min(surveyIndex, ratings.length - 1)];
-    const selected = state.survey.answers[item.id];
+    const selected = surveyAnswers[item.id];
     const choices = DATA.survey.levels.map((level) => `<button class="proto-survey-choice" data-proto-action="survey-answer" data-survey-value="${esc(level.value)}" aria-pressed="${String(selected) === String(level.value)}"><span class="proto-survey-number">${level.value === "na" ? "—" : level.value}</span><span>${esc(level.label)}</span></button>`).join("");
     return `<div class="proto-survey-question"><p class="proto-eyebrow">ข้อ ${surveyIndex + 1} จาก 8</p><h3>${esc(item.prompt)}</h3><div class="proto-survey-choices">${choices}</div><div class="proto-survey-nav">${surveyIndex > 0 ? `<button class="proto-button proto-button-neutral" data-proto-action="survey-prev">ย้อนกลับ</button>` : ""}<button class="proto-button proto-button-primary" data-proto-action="survey-next" ${selected === undefined ? "disabled" : ""}>ถัดไป</button></div></div>`;
   }
 
   function openSurvey() {
+    if (session.login !== "signed-in") return showToast("เข้าสู่ระบบผ่าน LINE ก่อน");
+    const saved = STORE.getExtras();
     surveyIndex = 0;
-    surveySummaryOpen = Boolean(state.survey.submittedAt);
+    surveyAnswers = { ...saved.survey, ...surveyAnswers };
+    surveySummaryOpen = Boolean(saved.surveySubmittedAt);
     openOverlay("แบบประเมิน", renderSurvey(), { footer: "" });
     overlay.querySelector(".proto-sheet-body")?.classList.add("proto-survey-body");
   }
 
   function openSourcesSheet() {
     const parcel = currentParcel();
-    const commodity = marketCommodity || commodityFor(parcel);
+    const commodity = marketCommodity || commodityFor(currentView());
     const statusLabel = (result) => !result ? ["กำลังโหลด", "proto-tag-pending"]
       : result.status === "live" ? ["ข้อมูลจริง", "proto-tag-ok"]
         : result.status === "cached" ? ["ข้อมูลจริง (แคช)", "proto-tag-ok"]
@@ -613,20 +860,19 @@
       const [label, className] = result?.status === "reference" ? ["เอกสารหน่วยงาน", "proto-tag-neutral"] : statusLabel(result);
       const fetched = result?.fetchedAt ? ` · ดึงข้อมูล ${esc(thaiTime(result.fetchedAt))}` : "";
       return `<div class="proto-source-row" data-proto-source-row><div class="proto-source-head"><strong>${esc(title)}</strong><span class="proto-status-pill ${className}">${label}</span></div><small>${esc(note)}${fetched}</small><a class="proto-source-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace(/^https:\/\//, "").replace(/\/$/, ""))}</a></div>`;
-    }).join("")}</div><p class="proto-hint">น้ำท่วมและภัยแล้งบนแผนที่ยังเป็นข้อมูลสาธิต · ต้นแบบไม่เรียก backend ของแอป</p>`;
+    }).join("")}</div><p class="proto-hint">แผนที่ แปลง และแผนปลูก มาจากระบบของแอป</p>`;
     openOverlay("แหล่งข้อมูล", body);
   }
 
   function openWaterSheet() {
-    const water = waterFor();
-    const sourceIds = ["rain", "irrigation", "surface", "pond", "groundwater"];
-    const sourceLabels = { ...waterNames, other: "อื่น ๆ" };
+    const view = currentView();
+    if (!view) return;
+    const water = view.water;
     const access = water.access || "unsure";
     const roles = ["เกษตรกร", "เจ้าหน้าที่เกษตร"];
     const currentRole = water.confirmedBy?.role || "เกษตรกร";
-    const sourceSummary = (water.sources || []).map((key) => waterNames[key]).concat(water.other ? [water.other] : []).filter(Boolean);
-    const sourceChoices = `<div class="proto-choice-list">${sourceIds.concat("other").map((key) => `<label class="proto-choice"><input type="checkbox" name="waterSource" value="${key}" ${(water.sources || []).includes(key) || (key === "other" && water.other) ? "checked" : ""}>${sourceLabels[key]}</label>`).join("")}</div><label class="proto-field">ระบุแหล่งน้ำอื่น ๆ<input name="waterOther" value="${esc(water.other || "")}" placeholder="ถ้ามี"></label>`;
-    const sources = `<details class="proto-water-sources" ${sourceSummary.length ? "" : "open"}><summary><span class="proto-water-sources-label">แหล่งน้ำ ${sourceSummary.length ? "" : "* เลือกอย่างน้อย 1 อย่าง"}</span><strong>${sourceSummary.length ? esc(sourceSummary.join(" · ")) : "ยังไม่ได้บอก"}</strong><span class="proto-water-sources-edit">แก้แหล่งน้ำ</span></summary>${sourceChoices}</details>`;
+    const sourceSummary = water.sources.map((key) => waterNames[key]).concat(water.other ? [water.other] : []).filter(Boolean);
+    const sources = `<div class="proto-water-sources"><span class="proto-water-sources-label">แหล่งน้ำของแปลง</span><strong>${sourceSummary.length ? esc(sourceSummary.join(" · ")) : "ยังไม่ได้ระบุ"}</strong><span class="proto-water-sources-edit">แก้ได้ที่หน้าแผนที่</span></div>`;
     const body = `<div class="proto-form-grid proto-water-form">${sources}
       <fieldset class="proto-fieldset"><legend>1. นอกจากฝน แปลงนี้มีน้ำใช้ไหม</legend><div class="proto-choice-list">${[["yes", "มี ใช้ได้"], ["no", "ไม่มี ใช้น้ำฝนอย่างเดียว"], ["unsure", "ไม่แน่ใจ"]].map(([value, label]) => `<label class="proto-choice"><input type="radio" name="waterAccess" value="${value}" ${access === value ? "checked" : ""}>${label}</label>`).join("")}</div></fieldset>
       <div class="proto-water-when-yes"><fieldset class="proto-fieldset"><legend>2. ใช้ได้ช่วงเดือนไหน</legend><div class="proto-inline-fields"><label class="proto-field">ตั้งแต่<select name="fromMonth"><option value="">เลือกเดือน</option>${months.map((month, i) => `<option value="${i + 1}" ${Number(water.fromMonth) === i + 1 ? "selected" : ""}>${month}</option>`).join("")}</select></label><label class="proto-field">ถึง<select name="toMonth"><option value="">เลือกเดือน</option>${months.map((month, i) => `<option value="${i + 1}" ${Number(water.toMonth) === i + 1 ? "selected" : ""}>${month}</option>`).join("")}</select></label></div></fieldset>
@@ -637,10 +883,10 @@
   }
 
   function openSimDateSheet() {
-    const cycle = currentCycle();
-    const reference = LOGIC.asDate(cycle.plan?.[cycle.plan.selected || "A"] || state.defaultPlan.A);
+    const cycle = currentView()?.cycle;
+    const reference = LOGIC.asDate(cycle?.plan?.[cycle.plan.selected || "A"] || defaultPlan().A);
     const year = reference.getFullYear();
-    const body = `<div class="proto-form-grid"><label class="proto-field">วันที่จำลอง<input type="date" name="simulatedDate" value="${esc(state.simulatedDate || LOGIC.dateIso(today()))}"></label><div class="proto-wrap"><button class="proto-button proto-button-neutral" data-proto-action="sim-quick" data-sim-date="${year}-06-15">กลางเดือน มิ.ย.</button><button class="proto-button proto-button-neutral" data-proto-action="sim-quick" data-sim-date="${year}-10-25">ปลาย ต.ค.</button><button class="proto-button proto-button-neutral" data-proto-action="sim-quick" data-sim-date="${year}-11-25">ปลาย พ.ย.</button></div><button class="proto-button proto-button-neutral" data-proto-action="real-date">ใช้วันที่จริง</button></div>`;
+    const body = `<div class="proto-form-grid"><label class="proto-field">วันที่จำลอง<input type="date" name="simulatedDate" value="${esc(state.simulatedDate || LOGIC.dateIso(today()))}"></label><div class="proto-wrap"><button class="proto-button proto-button-neutral" data-proto-action="sim-quick" data-sim-date="${year}-06-15">กลางเดือน มิ.ย.</button><button class="proto-button proto-button-neutral" data-proto-action="sim-quick" data-sim-date="${year}-10-25">ปลาย ต.ค.</button><button class="proto-button proto-button-neutral" data-proto-action="sim-quick" data-sim-date="${year}-11-25">ปลาย พ.ย.</button></div><button class="proto-button proto-button-neutral" data-proto-action="real-date">ใช้วันที่จริง</button><p class="proto-hint">ระหว่างใช้วันที่จำลอง ดูได้อย่างเดียว บันทึกไม่ได้</p></div>`;
     openOverlay("วันที่จำลอง", body, { footer: `<button class="proto-button proto-button-primary" data-proto-action="sim-date-save">ใช้วันที่นี้</button>` });
   }
 
@@ -650,8 +896,10 @@
   }
 
   function setSimulatedDate(value) {
+    flushProfit();
+    planController?.forget();
     state.simulatedDate = value || null;
-    save();
+    saveUi();
     closeOverlay();
     render();
   }
@@ -661,83 +909,106 @@
     photoUrl = null;
   }
 
-  function scriptedAnswer(question, parcel, cycle) {
-    const crop = cropFor(parcel, cycle);
-    const variety = varietyFor(cycle.plan?.variety || parcel.varietyId);
-    const start = cycle.plantedDate || (cycle.plan && cycle.plan[cycle.plan.selected || "A"]);
-    const plan = cycle.plantedDate ? "ปลูกจริง " + thaiDate(cycle.plantedDate) : start ? "เริ่มแผน " + thaiDate(start) : "ยังไม่มีแผนปลูก";
-    const water = waterFor(parcel);
-    const waterStatus = !water.confirmed ? "รอยืนยัน" : water.access === "yes" ? "ยืนยันว่าเข้าถึงน้ำเสริมได้" : water.access === "no" ? "ยืนยันว่าไม่มีน้ำเสริม" : "ยังไม่แน่ใจ";
+  function scriptedAnswer(question, view) {
     const answer = DATA.aiScripts.answers[question];
     if (!answer) return "ต้นแบบนี้ตอบได้เฉพาะคำถามตัวอย่างด้านบน";
     return answer
-      .replace(/\{crop\}/g, crop === "rice" ? "ข้าว" : "ข้าวโพดเลี้ยงสัตว์")
-      .replace(/\{variety\}/g, variety.name)
-      .replace(/\{plan\}/g, plan)
-      .replace(/\{water\}/g, waterStatus);
+      .replace(/\{crop\}/g, view.crop === "maize" ? "ข้าวโพดเลี้ยงสัตว์" : view.crop === "rice" ? "ข้าว" : view.source.cropLabel)
+      .replace(/\{variety\}/g, view.varietyLabel)
+      .replace(/\{plan\}/g, plantingText(view))
+      .replace(/\{water\}/g, waterText(view));
   }
 
-  function resetPrototype() {
-    LOGIC.resetState(storage);
-    LIVE?.clearCache();
-    window.history.replaceState(null, "", `${window.location.pathname}#map`);
-    window.location.reload();
+  function estimateFor(view) {
+    return profitDrafts.get(view.source.id) || view.cycle.estimate || defaultEstimate(view);
   }
 
-  function estimateMatchesDefaults(estimate, defaults) {
-    if (!estimate || !defaults) return false;
-    const fields = ["areaRai", "yieldKgPerRai", "priceBahtPerTon"];
-    return fields.every((field) => Number(estimate[field]) === defaults[field])
-      && Object.keys(defaults.costs).every((key) => Number(estimate.costs?.[key]) === defaults.costs[key] || Number(estimate.costs?.[key]) === Math.round(defaults.costs[key]));
+  // Suggested numbers are shown but never saved until the farmer edits one of them.
+  function defaultEstimate(view) {
+    const defaults = LOGIC.estimateDefaults(view.parcel, DATA);
+    const prices = livePrices(view.parcel.commodityId);
+    const weekly = isReal(prices) ? Math.round(Number(prices.data?.weekly?.value)) : 0;
+    return {
+      ...defaults,
+      ...(weekly > 0 ? { priceBahtPerTon: weekly } : {}),
+      costs: Object.fromEntries(Object.entries(defaults.costs).map(([key, value]) => [key, Math.round(value)])),
+    };
   }
 
-  function defaultEstimate(parcel = currentParcel(), cycle = currentCycle(parcel)) {
-    const commodity = commodityFor(parcel, cycle);
-    const defaults = roundedEstimateDefaults({ ...parcel, crop: cropFor(parcel, cycle), commodityId: commodity });
-    const prices = livePrices(commodity);
-    if (isReal(prices) && prices.data?.weekly?.value) defaults.priceBahtPerTon = Math.round(prices.data.weekly.value);
-    return defaults;
+  function profitStatusHtml(view) {
+    const id = view.source.id;
+    if (view.unanswered) return `<span class="proto-hint">ยังไม่บันทึกตัวเลขนี้ · ตอบก่อนว่าแปลงนี้ปลูกแล้วหรือยัง</span><button class="proto-link-button" data-proto-action="profit-answer">ไปตอบ</button>`;
+    if (!profitDrafts.has(id) && profitStatus.get(id) !== "saved") return "";
+    if (state.simulatedDate) return `<span class="proto-hint">ยังไม่ได้บันทึก · ${SIM_BLOCKED}</span>`;
+    const status = profitStatus.get(id);
+    if (status === "saved") return `<span class="proto-hint">บันทึกแล้ว</span>`;
+    if (status !== "saving") return `<span class="proto-hint">ยังไม่ได้บันทึก</span><button class="proto-link-button" data-proto-action="profit-retry">ลองอีกครั้ง</button>`;
+    return `<span class="proto-hint">กำลังบันทึก</span>`;
   }
 
-  function roundedEstimateDefaults(parcel) {
-    const defaults = LOGIC.estimateDefaults(parcel, DATA);
-    return { ...defaults, costs: Object.fromEntries(Object.entries(defaults.costs).map(([key, value]) => [key, Math.round(value)])) };
+  function setProfitStatus(id, status) {
+    profitStatus.set(id, status);
+    const view = marketView();
+    const node = app.querySelector("[data-proto-profit-status]");
+    if (node && view?.source.id === id) node.innerHTML = profitStatusHtml(view);
   }
 
-  function applyRoundedDefaultCosts() {
-    for (const parcel of DATA.parcels) {
-      const cycle = state.parcels?.[parcel.id]?.cycle;
-      if (!cycle?.estimate) continue;
-      const crop = cycle.plan?.crop || parcel.crop;
-      const commodityId = crop === "maize" ? "maize_feed" : parcel.commodityId;
-      const defaults = LOGIC.estimateDefaults({ ...parcel, crop, commodityId }, DATA);
-      if (estimateMatchesDefaults(cycle.estimate, defaults)) {
-        cycle.estimate = roundedEstimateDefaults({ ...parcel, crop, commodityId });
-      }
+  function queueProfitSave(view) {
+    const id = view.source.id;
+    clearTimeout(profitTimer);
+    profitTimer = null;
+    if (view.unanswered || state.simulatedDate) return setProfitStatus(id, "blocked");
+    setProfitStatus(id, "saving");
+    profitTimerParcel = id;
+    profitTimer = window.setTimeout(() => { profitTimer = null; void saveProfit(id); }, 1000);
+  }
+
+  function flushProfit() {
+    if (!profitTimer) return;
+    clearTimeout(profitTimer);
+    profitTimer = null;
+    void saveProfit(profitTimerParcel);
+  }
+
+  async function saveProfit(id) {
+    const parcel = allParcels().find((item) => item.id === id);
+    const sent = profitDrafts.get(id);
+    if (!parcel || !sent) return;
+    if (saveBlockedReason()) { setProfitStatus(id, "failed"); return; }
+    setProfitStatus(id, "saving");
+    try {
+      await saveCycle(parcel, (cycle) => ({ ...cycle, estimate: sent }));
+      if (profitDrafts.get(id) !== sent) return;
+      profitDrafts.delete(id);
+      setProfitStatus(id, "saved");
+    } catch (error) {
+      if (error.stale) return;
+      if (!error.conflict) { setProfitStatus(id, "failed"); return; }
+      profitDrafts.delete(id);
+      profitStatus.delete(id);
+      render();
+      showToast(SAVE_CONFLICT);
     }
   }
 
   function handleAction(button) {
     const action = button.dataset.protoAction;
-    const cycle = currentCycle();
-    const parcel = currentParcel();
     if (action === "close-overlay" || action === "close-sheet") {
-      if (closeGuard && closeGuard() === false) return;
-      const refresh = settingsNeedRefresh;
-      settingsNeedRefresh = false;
       closeOverlay();
-      if (refresh) render();
       return;
     }
     if (action === "menu") return openMenu();
+    if (action === "go-map") return go("#map");
+    if (action === "plans-reload") { void loadPlans(); return; }
+    if (action === "profit-retry") { void saveProfit(marketView().source.id); return; }
+    if (action === "profit-answer") return go(`#plan/${encodeURIComponent(marketView().source.id)}`);
     if (action === "account") return openAccountSheet();
     if (action === "alert-settings") return openAlertSettings();
     if (action === "survey") return openSurvey();
     if (action === "survey-answer") {
       const item = DATA.survey.items.filter((entry) => entry.type === "rating")[surveyIndex];
       if (!item) return;
-      state.survey.answers[item.id] = button.dataset.surveyValue === "na" ? "na" : Number(button.dataset.surveyValue);
-      save();
+      surveyAnswers[item.id] = button.dataset.surveyValue === "na" ? "na" : Number(button.dataset.surveyValue);
       overlay.querySelector(".proto-sheet-body").innerHTML = renderSurvey();
       return;
     }
@@ -749,19 +1020,19 @@
     if (action === "survey-next") {
       const ratings = DATA.survey.items.filter((item) => item.type === "rating");
       const item = ratings[surveyIndex];
-      if (item && state.survey.answers[item.id] === undefined) return showToast("เลือกคำตอบก่อนดำเนินการต่อ");
+      if (item && surveyAnswers[item.id] === undefined) return showToast("เลือกคำตอบก่อนดำเนินการต่อ");
       if (surveyIndex >= ratings.length - 1) surveySummaryOpen = true;
       else surveyIndex += 1;
       overlay.querySelector(".proto-sheet-body").innerHTML = renderSurvey();
       return;
     }
     if (action === "survey-submit") {
-      if (!PARCELS.surveyComplete(state.survey.answers, DATA.survey.items)) return showToast("ตอบแบบประเมินให้ครบก่อนส่ง");
+      if (!PARCELS.surveyComplete(surveyAnswers, DATA.survey.items)) return showToast("ตอบแบบประเมินให้ครบก่อนส่ง");
       const noteId = DATA.survey.items.find((item) => item.type === "text")?.id;
       const note = overlay.querySelector('[name="survey-note"]')?.value.trim();
-      if (noteId && note) state.survey.answers[noteId] = note;
-      state.survey.submittedAt = LOGIC.dateIso(today());
-      save(); closeOverlay(); showToast("ส่งแบบประเมิน (ต้นแบบ — ยังไม่ส่งจริง)"); return;
+      if (noteId && note) surveyAnswers[noteId] = note;
+      void runSave(button, () => STORE.saveSurvey(surveyAnswers), "บันทึกแบบประเมินแล้ว ขอบคุณครับ");
+      return;
     }
     if (action === "switch-parcel") return openSwitchSheet();
     if (action === "confirm-water") return openWaterSheet();
@@ -775,7 +1046,6 @@
     if (action === "real-date") return setSimulatedDate(null);
     if (action === "degraded") {
       state.degraded = !state.degraded;
-      save();
       closeOverlay();
       render();
       return;
@@ -789,21 +1059,18 @@
       showToast("กำลังโหลดข้อมูลจริงใหม่");
       return;
     }
-    if (action === "about") return openOverlay("เกี่ยวกับต้นแบบนี้", `<p class="proto-copy">นี่คือต้นแบบที่ใช้ข้อมูลจริงบางส่วนจากแหล่งสาธารณะ (ฝน ราคา ชั้นแผนที่) ร่วมกับข้อมูลสาธิต กติกายังไม่ผ่านผู้เชี่ยวชาญ หน้านี้ส่งเพียงพิกัดแปลงตัวอย่างและชื่อสินค้าไปยังแหล่งข้อมูลสาธารณะ ไม่ส่งข้อมูลส่วนตัวและไม่บันทึกขึ้นเซิร์ฟเวอร์</p><ul class="proto-about-list"><li>การเปลี่ยนแปลงเก็บไว้ในเครื่องนี้</li><li>ข้อมูลราคา แผนปลูก และคำตอบ AI เป็นตัวอย่าง</li><li>ปุ่มส่งต่อและการแจ้งเตือนไม่ได้ส่งจริง</li></ul>`);
-    if (action === "reset") return openOverlay("เริ่มข้อมูลสาธิตใหม่?", `<p class="proto-copy">ล้างการเปลี่ยนแปลงและกลับไปใช้ข้อมูลตัวอย่างเริ่มต้นในเครื่องนี้</p>`, { kind: "dialog", footer: `<button class="proto-button proto-button-neutral" data-proto-action="close-overlay">ยกเลิก</button><button class="proto-button proto-button-danger" data-proto-action="reset-confirm">เริ่มใหม่</button>` });
-    if (action === "reset-confirm") return resetPrototype();
-    if (action === "market-price") { marketMode = "price"; render(); return; }
-    if (action === "market-calc") { marketMode = "profit"; marketParcelId = currentParcel().id; render(); return; }
+    if (action === "about") return openOverlay("เกี่ยวกับต้นแบบนี้", `<p class="proto-copy">หน้านี้ใช้แผนที่ แปลง และบัญชีจริงของแอป แผนปลูก งานในแปลง และผลผลิตบันทึกกับบัญชีของคุณ</p><ul class="proto-about-list"><li>แหล่งข้อมูลฝนภายนอกได้รับตำแหน่งแปลงโดยประมาณ (ราว 1 กม.) ไม่ได้รับชื่อหรือข้อมูลส่วนตัว</li><li>เกณฑ์ปลูกยังไม่ผ่านผู้เชี่ยวชาญ</li><li>คำตอบในหน้า “ถาม” เป็นตัวอย่าง</li><li>ปุ่มส่งต่อเจ้าหน้าที่และการแจ้งเตือนทาง LINE ยังไม่ส่งจริง</li></ul>`);
+    if (action === "market-price") { flushProfit(); marketMode = "price"; marketParcelId = null; marketCommodity = null; render(); return; }
+    if (action === "market-calc") { marketMode = "profit"; marketParcelId = currentParcel()?.id || null; render(); return; }
     if (action === "market-point") { setMarketSelection(button); return; }
     if (action === "ai-confirm") {
-      cycle.aiContextConfirmed = true;
-      save();
+      aiConfirmed.add(currentParcel().id);
       render();
       showToast("ยืนยันบริบทแล้ว · คำตอบเป็นสคริปต์ตัวอย่าง");
       return;
     }
     if (action === "ai-send") {
-      if (!cycle.aiContextConfirmed) return showToast("กรุณายืนยันบริบทก่อน");
+      if (!aiConfirmed.has(currentParcel()?.id)) return showToast("กรุณายืนยันบริบทก่อน");
       const input = app.querySelector(".proto-ai-input");
       const text = input?.value.trim();
       if (!text) return showToast("พิมพ์คำถามก่อนส่ง");
@@ -821,48 +1088,34 @@
     if (action === "forward-officer") return showToast("ต้นแบบ — ยังไม่ส่งจริง");
   }
 
-  function saveWaterForm() {
+  function saveWaterForm(button) {
     const form = overlay;
-    const selected = Array.from(form.querySelectorAll('input[name="waterSource"]:checked')).map((input) => input.value);
-    const other = form.querySelector('[name="waterOther"]')?.value.trim() || "";
     const access = form.querySelector('input[name="waterAccess"]:checked')?.value || "unsure";
     const from = form.querySelector('[name="fromMonth"]')?.value;
     const to = form.querySelector('[name="toMonth"]')?.value;
-    if (!selected.length) {
-      const box = form.querySelector("details.proto-water-sources");
-      if (box) { box.open = true; box.classList.add("proto-needs-answer"); box.scrollIntoView({ block: "start", behavior: "smooth" }); }
-      return showToast("เลือกแหล่งน้ำอย่างน้อย 1 อย่าง ในกรอบสีแดงด้านบน");
-    }
     if (access === "yes" && (!from || !to)) return showToast("เลือกเดือนที่ใช้น้ำได้ (ข้อ 2)");
-    const selectedOther = selected.includes("other");
-    if (selectedOther && !other) return showToast("ระบุแหล่งน้ำอื่น ๆ");
-    const water = waterFor();
-    water.sources = selected.filter((key) => key !== "other");
-    water.other = other;
-    water.access = access;
-    water.fromMonth = from ? Number(from) : null;
-    water.toMonth = to ? Number(to) : null;
-    water.limits = form.querySelector('[name="waterLimits"]')?.value.trim() || "";
-    water.confirmed = access !== "unsure";
-    water.confirmedBy = { role: form.querySelector('input[name="confirmedByRole"]:checked')?.value || "เกษตรกร", name: form.querySelector('[name="confirmedByName"]')?.value.trim() || "ผู้ใช้ตัวอย่าง" };
-    water.confirmedAt = LOGIC.dateIso(today());
-    save();
-    closeOverlay();
-    render();
-    showToast(water.confirmed ? "บันทึกคำตอบเรื่องน้ำแล้ว (เก็บในเครื่องนี้)" : "บันทึกแล้ว ยังรอยืนยันเรื่องน้ำ");
+    const water = {
+      access, confirmed: access !== "unsure",
+      fromMonth: from ? Number(from) : null, toMonth: to ? Number(to) : null,
+      limits: form.querySelector('[name="waterLimits"]')?.value.trim() || "",
+      confirmedBy: { role: form.querySelector('input[name="confirmedByRole"]:checked')?.value || "เกษตรกร", name: form.querySelector('[name="confirmedByName"]')?.value.trim() || "" },
+      confirmedAt: LOGIC.dateIso(today()),
+    };
+    const parcel = currentParcel();
+    void runSave(button, () => saveCycle(parcel, (cycle) => ({ ...cycle, water })), water.confirmed ? "บันทึกคำตอบเรื่องน้ำแล้ว" : "บันทึกแล้ว ยังรอยืนยันเรื่องน้ำ");
   }
 
   function updateEstimate(target) {
-    const parcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
-    const estimate = currentCycle(parcel).estimate;
-    if (target.name.startsWith("cost-")) {
-      const key = target.name.slice(5);
-      estimate.costs[key] = target.value === "" ? 0 : Number(target.value);
-    } else if (["areaRai", "yieldKgPerRai", "priceBahtPerTon"].includes(target.name)) {
-      estimate[target.name] = target.value === "" ? 0 : Number(target.value);
-      if (target.name === "areaRai") marketTouched.add(`${parcel.id}:areaRai`);
-    } else return;
-    save();
+    const view = marketView();
+    if (!view?.supported) return;
+    const current = estimateFor(view);
+    const estimate = { ...current, costs: { ...current.costs } };
+    const value = target.value === "" ? 0 : Number(target.value);
+    if (target.name.startsWith("cost-")) estimate.costs[target.name.slice(5)] = value;
+    else if (["areaRai", "yieldKgPerRai", "priceBahtPerTon"].includes(target.name)) estimate[target.name] = value;
+    else return;
+    profitDrafts.set(view.source.id, estimate);
+    queueProfitSave(view);
     refreshProfitOutputs();
   }
 
@@ -875,20 +1128,22 @@
     if (parcelChoice) {
       state.selectedParcelId = parcelChoice.dataset.protoParcel;
       if (route.tab === "plan" && route.parcelId) {
-        route = { tab: "plan", parcelId: state.selectedParcelId, draw: false };
-        window.history.replaceState(null, "", `${window.location.pathname}#plan/${encodeURIComponent(state.selectedParcelId)}`);
+        route = { tab: "plan", parcelId: state.selectedParcelId };
+        writeHash(`#plan/${encodeURIComponent(state.selectedParcelId)}`);
       }
+      flushProfit();
+      marketParcelId = state.selectedParcelId;
       marketCommodity = null;
       chatMessages = [];
       closeOverlay();
-      save();
+      saveUi();
       render();
       return;
     }
     const question = event.target.closest("[data-proto-question]");
     if (question && !question.disabled) {
       const text = question.dataset.protoQuestion;
-      const answer = scriptedAnswer(text, currentParcel(), currentCycle());
+      const answer = scriptedAnswer(text, currentView());
       chatMessages.push({ user: true, text }, { text: `${answer} · ข้อมูลนี้อ้างอิงบริบทแปลงที่เลือก`, confidence: DATA.aiScripts.confidence, sources: DATA.aiScripts.sources });
       render();
       return;
@@ -899,8 +1154,8 @@
       return;
     }
     event.preventDefault();
-    if (action.dataset.protoAction === "water-save") return saveWaterForm();
-    if (action.dataset.protoAction === "account-save") return saveAccountForm();
+    if (action.dataset.protoAction === "water-save") return saveWaterForm(action);
+    if (action.dataset.protoAction === "account-save") return void saveAccountForm(action);
     handleAction(action);
   });
 
@@ -908,30 +1163,15 @@
     const target = event.target;
     if (target.matches('[data-proto-input="account-amphoe"]')) { onAccountAmphoeChange(target); return; }
     if (target.matches('[data-proto-input="market-parcel"]')) {
-      const previousParcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
-      const previousEstimate = currentCycle(previousParcel).estimate;
-      const defaults = roundedEstimateDefaults({ ...previousParcel, commodityId: commodityFor(previousParcel) });
-      const untouched = !marketTouched.has(`${previousParcel.id}:areaRai`) && estimateMatchesDefaults(previousEstimate, defaults);
+      flushProfit();
       marketParcelId = target.value;
-      const nextParcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
-      marketCommodity = commodityFor(nextParcel);
-      if (untouched) currentCycle(nextParcel).estimate.areaRai = Number(nextParcel.areaRai || Number(nextParcel.areaM2 || 0) / 1600);
-      render(); return;
-    }
-    if (target.matches('[data-proto-input="market-crop"]')) {
-      const parcel = allParcels().find((item) => item.id === marketParcelId) || currentParcel();
-      marketTouched.add(`${parcel.id}:crop`);
-      marketCropByParcel[parcel.id] = target.value;
-      marketCommodity = target.value === "maize" ? "maize_feed" : parcel.commodityId || "rice_jasmine";
+      state.selectedParcelId = target.value;
+      saveUi();
+      marketCommodity = null;
       render(); return;
     }
     if (target.matches('[data-proto-input="market-commodity"]')) { marketCommodity = target.value; marketSelectedIndex = 11; render(); return; }
-    if (/^setting-A[1-4]$|^setting-forecast$/.test(target.name)) {
-      state.settings.alerts[target.name.replace("setting-", "")] = target.checked;
-      settingsNeedRefresh = true; save(); return;
-    }
-    if (target.name === "setting-quiet") { state.settings.quietHours = target.checked; save(); return; }
-    if (target.name === "setting-channel") { state.settings.channel = target.value; save(); return; }
+    if (target.name?.startsWith("setting-")) { void saveSetting(target); return; }
     if (target.matches(".proto-photo-input")) {
       const file = target.files?.[0];
       if (!file) return;
@@ -943,13 +1183,12 @@
 
   document.addEventListener("input", (event) => {
     const target = event.target;
-    if (target.name === "survey-note") { const id = DATA.survey.items.find((item) => item.type === "text")?.id; if (id) state.survey.answers[id] = target.value; save(); return; }
+    if (target.name === "survey-note") { const id = DATA.survey.items.find((item) => item.type === "text")?.id; if (id) surveyAnswers[id] = target.value; return; }
     if (target.closest(".proto-profit-form, .proto-profit-fields")) updateEstimate(target);
   });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !overlay.hidden) {
-      if (closeGuard && closeGuard() === false) return;
       closeOverlay();
     }
   });
@@ -959,21 +1198,23 @@
     if (chartPoint) setMarketSelection(chartPoint);
   });
 
-  window.addEventListener("hashchange", () => go(window.location.hash));
+  document.addEventListener("focusin", () => requestAnimationFrame(updateTabBar));
+  document.addEventListener("focusout", () => requestAnimationFrame(updateTabBar));
+  new MutationObserver(updateTabBar).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  window.addEventListener("resize", updateTabBar);
+  window.addEventListener("pagehide", flushProfit);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushProfit(); });
 
-  route = routeInfo();
-  if (route.unknownParcel) {
-    window.history.replaceState(null, "", `${window.location.pathname}#plan`);
-    route = { tab: "plan", draw: false };
+  // LIFF still needs the address as it is until login has settled, so the hash is read and written only after that.
+  function onLoginSettled(next) {
+    settled = true;
+    session = next;
+    window.addEventListener("hashchange", () => go(window.location.hash));
+    if (tabChosen) { writeHash(`#${route.tab}`); render(); } else open(routeInfo());
   }
-  state.tab = route.tab;
-  if (route.parcelId) state.selectedParcelId = route.parcelId;
-  if (route.invalid) window.history.replaceState(null, "", `${window.location.pathname}#map`);
-  save();
-  document.documentElement.classList.remove("proto-locked");
+
   render();
-  if (route.unknownParcel) showToast("ไม่พบแปลงนี้");
-  if (route.invalid) showToast("ไม่พบหน้านี้");
+  void BRIDGE.start({ onLoginSettled, onChange: onSession });
 })();
 
 

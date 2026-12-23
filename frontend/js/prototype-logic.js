@@ -7,7 +7,6 @@
 })(typeof window !== "undefined" ? window : globalThis, function (defaultData) {
   "use strict";
 
-  const STORAGE_KEY = "farmtech.prototype.v2";
   const RULE_VERSION = "v0.1";
   const DAY_MS = 86400000;
 
@@ -73,17 +72,29 @@
     let flowerEnd;
     let harvest;
     let warning = null;
+    let harvestFrom;
+    let harvestTo;
+    const dayOfYear = (monthDay) => {
+      const [month, date] = monthDay.split("-").map(Number);
+      return new Date(planted.getFullYear(), month - 1, date);
+    };
     if (variety.type === "photoperiod") {
-      flowerStart = new Date(planted.getFullYear(), 9, 20);
-      flowerEnd = new Date(planted.getFullYear(), 9, 31);
+      flowerStart = dayOfYear(variety.flowerFrom || "10-20");
+      flowerEnd = dayOfYear(variety.flowerTo || "10-31");
       harvest = addDays(flowerEnd, 30);
+      if (variety.harvestFrom) [harvestFrom, harvestTo] = [dayOfYear(variety.harvestFrom), dayOfYear(variety.harvestTo)];
       if (planted > new Date(planted.getFullYear(), 7, 15)) warning = "ปลูกช้าเกินไปสำหรับพันธุ์ไวแสง";
     } else {
-      flowerStart = addDays(planted, variety.flowerDays);
+      // Some varieties take longer in the dry season (planted November to April).
+      const days = variety.dry && (planted.getMonth() < 4 || planted.getMonth() > 9) ? variety.dry : variety;
+      flowerStart = addDays(planted, days.flowerDays);
       flowerEnd = addDays(flowerStart, 7);
-      harvest = addDays(planted, variety.harvestDays);
+      harvest = addDays(planted, days.harvestDays);
+      if (variety.harvestRange) [harvestFrom, harvestTo] = variety.harvestRange.map((value) => addDays(planted, value));
     }
-    return { flowerStart, flowerEnd, harvest, warning };
+    return { flowerStart, flowerEnd, harvest, harvestFrom: harvestFrom || harvest, harvestTo: harvestTo || harvest, warning,
+      // Light-sensitive rice flowers on the calendar: planted after that, these dates would lie in the past.
+      tooLate: planted > flowerStart };
   }
 
   function currentStage(status, stages, plantDate, today) {
@@ -392,21 +403,6 @@
       next.updatedAt = dateIso(now);
       return { cycle: next, historyEntry: null, changed: true };
     }
-    if (action === "startNewCycle" && cycle.status === "harvested") {
-      const historyEntry = { ...clone(cycle), completedAt: dateIso(now) };
-      next.history = [...cycle.history, historyEntry];
-      next.status = "planning";
-      next.plan = null;
-      next.plantedDate = null;
-      next.harvest = null;
-      next.activities = [];
-      next.alerts = {};
-      next.aiContextConfirmed = false;
-      next.estimate = null;
-      next.createdAt = dateIso(now);
-      next.updatedAt = dateIso(now);
-      return { cycle: next, historyEntry, changed: true };
-    }
     return { cycle, historyEntry: null, changed: false };
   }
 
@@ -436,6 +432,7 @@
     } catch {
       return alerts;
     }
+    if (stages.tooLate && actualStart) return alerts;
     const history = live?.history && live.history.status !== "demo" ? live.history.data : null;
     const fromHistory = history ? historyOverlap(history, stages, data.riskWindows, planStart) : undefined;
     const overlap = fromHistory !== undefined ? fromHistory : riskOverlap({ start: stages.flowerStart, end: stages.flowerEnd }, data.riskWindows);
@@ -482,152 +479,9 @@
     };
   }
 
-  function createDefaultState(data, today) {
-    const now = asDate(today);
-    const defaults = defaultPlanStarts(now);
-    const parcels = {};
-    for (const parcel of data.parcels) {
-      const planted = parcel.plantedDaysAgo ? addDays(now, -parcel.plantedDaysAgo) : null;
-      const plan = parcel.initialStatus === "planted"
-        ? { crop: parcel.crop, variety: parcel.varietyId, method: parcel.method, A: dateIso(planted), B: dateIso(planted), selected: "A" }
-        : null;
-      const stages = planted ? computeStages(parcel.varietyId, planted, data) : null;
-      parcels[parcel.id] = {
-        facts: clone(parcel.facts || { soil: "ไม่ทราบ", drainage: "ไม่ทราบ", irrigation: "ไม่ทราบ", limits: [] }),
-        boundaryHistory: [],
-        water: clone(parcel.water),
-        cycle: {
-          status: parcel.initialStatus,
-          plan,
-          plantedDate: planted ? dateIso(planted) : null,
-          harvestDate: stages ? dateIso(stages.harvest) : null,
-          harvest: null,
-          estimate: estimateDefaults(parcel, data),
-          alerts: {},
-          aiContextConfirmed: false,
-          activities: clone(parcel.seedActivities || []),
-          history: clone(parcel.seedPastCycles || []),
-          createdAt: dateIso(planted || now),
-          updatedAt: dateIso(now),
-        },
-      };
-    }
-    const seedAt = dateIso(now);
-    return {
-      version: 2,
-      tab: "map",
-      selectedParcelId: data.parcels[0].id,
-      degraded: false,
-      simulatedDate: null,
-      forecastDate: dateIso(now),
-      defaultPlan: { A: dateIso(defaults.A), B: dateIso(defaults.B) },
-      parcels,
-      userParcels: [],
-      alertDelivery: {
-        p3: [
-          { alertId: "A1", status: "sent", sentAt: seedAt },
-          { alertId: "A2", status: "read", sentAt: seedAt, readAt: seedAt },
-          { alertId: "A3", status: "responded", sentAt: seedAt, readAt: seedAt, respondedAt: seedAt, response: "เตือนอีกครั้ง" },
-        ],
-      },
-      settings: {
-        alerts: { A1: true, A2: true, A3: true, A4: true, forecast: true },
-        quietHours: true,
-        channel: "line",
-      },
-      survey: { answers: {}, submittedAt: null },
-      profile: { firstName: "ลุงสม", lastName: "ใจดี", phone: "08x-xxx-1234", lineName: "ลุงสม", address: { line: "", amphoe: "", tambon: "" } },
-    };
-  }
-
-  function mergeState(defaults, stored) {
-    const merged = { ...defaults, ...stored, version: 2 };
-    merged.parcels = { ...defaults.parcels };
-    for (const [id, base] of Object.entries(defaults.parcels)) {
-      const saved = stored.parcels?.[id];
-      if (!saved || typeof saved !== "object") continue;
-      merged.parcels[id] = {
-        ...base,
-        facts: { ...base.facts, ...(saved.facts || {}) },
-        boundaryHistory: Array.isArray(saved.boundaryHistory) ? saved.boundaryHistory : base.boundaryHistory,
-        water: { ...base.water, ...(saved.water || {}) },
-        cycle: { ...base.cycle, ...(saved.cycle || {}) },
-      };
-      if (saved.analysis && typeof saved.analysis === "object" && saved.analysis.soil) merged.parcels[id].analysis = saved.analysis;
-      if (!Array.isArray(merged.parcels[id].cycle.history)) merged.parcels[id].cycle.history = [];
-      if (!Array.isArray(merged.parcels[id].cycle.activities)) merged.parcels[id].cycle.activities = [];
-      if (!merged.parcels[id].cycle.alerts || typeof merged.parcels[id].cycle.alerts !== "object") merged.parcels[id].cycle.alerts = {};
-    }
-    merged.userParcels = Array.isArray(stored.userParcels) ? stored.userParcels : [];
-    merged.alertDelivery = { ...defaults.alertDelivery, ...(stored.alertDelivery || {}) };
-    merged.settings = {
-      ...defaults.settings,
-      ...(stored.settings || {}),
-      alerts: { ...defaults.settings.alerts, ...(stored.settings?.alerts || {}) },
-    };
-    merged.survey = { ...defaults.survey, ...(stored.survey || {}), answers: { ...defaults.survey.answers, ...(stored.survey?.answers || {}) } };
-    merged.profile = normalizeProfile(stored.profile, defaults.profile);
-    const validIds = new Set([...Object.keys(defaults.parcels), ...merged.userParcels.map((parcel) => parcel.id)]);
-    if (!validIds.has(merged.selectedParcelId)) merged.selectedParcelId = Object.keys(defaults.parcels)[0];
-    if (!["map", "plan", "price", "ask"].includes(merged.tab)) merged.tab = "map";
-    return merged;
-  }
-
-  // Account details: first/last name kept apart; an older single "name" is split once.
-  function normalizeProfile(stored, defaults) {
-    const source = stored && typeof stored === "object" ? stored : {};
-    let firstName = typeof source.firstName === "string" ? source.firstName : null;
-    let lastName = typeof source.lastName === "string" ? source.lastName : null;
-    if (firstName === null && typeof source.name === "string" && source.name.trim()) {
-      const [first = "", ...rest] = source.name.trim().split(/\s+/);
-      firstName = first;
-      lastName = rest.join(" ");
-    }
-    const address = source.address && typeof source.address === "object" ? source.address : {};
-    return {
-      firstName: firstName ?? defaults.firstName,
-      lastName: lastName ?? defaults.lastName,
-      phone: typeof source.phone === "string" ? source.phone : defaults.phone,
-      lineName: defaults.lineName,
-      address: { line: String(address.line || ""), amphoe: String(address.amphoe || ""), tambon: String(address.tambon || "") },
-    };
-  }
-
-  function fullName(profile) {
-    return [profile?.firstName, profile?.lastName].map((part) => String(part || "").trim()).filter(Boolean).join(" ");
-  }
-
-  function loadState(storage, data, today) {
-    const defaults = createDefaultState(data, today);
-    let raw;
-    try {
-      raw = storage?.getItem(STORAGE_KEY);
-    } catch {
-      return { state: defaults, persistent: false };
-    }
-    if (!raw) return { state: defaults, persistent: true };
-    let parsed;
-    try { parsed = JSON.parse(raw); } catch { return { state: defaults, persistent: true }; }
-    if (!parsed || parsed.version !== 2 || !parsed.parcels || typeof parsed.parcels !== "object") return { state: defaults, persistent: true };
-    return { state: mergeState(defaults, parsed), persistent: true };
-  }
-
-  function saveState(storage, state) {
-    try {
-      storage?.setItem(STORAGE_KEY, JSON.stringify(state));
-      return Boolean(storage);
-    } catch {
-      return false;
-    }
-  }
-
-  function resetState(storage) {
-    try { storage?.removeItem(STORAGE_KEY); } catch { /* private mode may block storage */ }
-  }
-
   return Object.freeze({
-    STORAGE_KEY, RULE_VERSION, isPrototypeHost, defaultPlanStarts, seasonLabel, computeStages, currentStage, monthSegments,
+    RULE_VERSION, isPrototypeHost, defaultPlanStarts, seasonLabel, computeStages, currentStage, monthSegments,
     riskOverlap, waterCoverage, comparePlan, rainEndDate, completeYears, riskYearsFromHistory, normalRain, forecastAlert, monthlyNormals, computeProfit, priceDelta, estimateDefaults, rotationFits, transition, evaluateAlerts,
-    createDefaultState, normalizeProfile, fullName, loadState, saveState, resetState, dateIso, thaiShortDate, addDays, asDate,
+    dateIso, thaiShortDate, addDays, asDate,
   });
 });
