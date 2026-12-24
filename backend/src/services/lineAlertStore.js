@@ -8,7 +8,8 @@ function createLineAlertStore(database) {
         AND EXISTS (SELECT 1 FROM app.crop_cycles AS c JOIN app.parcels AS p ON p.id = c.parcel_id AND p.owner_user_id = c.owner_user_id
           WHERE c.owner_user_id = u.id AND c.status IN ('planned','planted'))
         AND NOT EXISTS (SELECT 1 FROM app.line_alert_messages AS m WHERE m.user_id = u.id AND m.sent_on = $1::date)
-      ORDER BY u.id`, [day]);
+      -- Whoever waited longest goes first, so a small daily total does not always serve the same people.
+      ORDER BY (SELECT max(m.sent_on) FROM app.line_alert_messages AS m WHERE m.user_id = u.id) NULLS FIRST, u.id`, [day]);
     return rows.map((row) => ({ id: row.id, lineUserId: row.line_user_id }));
   }
 
